@@ -150,22 +150,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     }
   }, [busy, negotiate, role, sharing]);
 
-  const stopScreenShare = useCallback(async () => {
-    const stream = displayStream.current;
-    stream?.getTracks().forEach((track) => track.stop());
-    if (role === "camera" && cameraSender.current && cameraStream.current?.getVideoTracks()[0]) {
-      await cameraSender.current.replaceTrack(cameraStream.current.getVideoTracks()[0]).catch(() => undefined);
-      if (localVideo.current) localVideo.current.srcObject = cameraStream.current;
-    } else if (role === "viewer" && displaySender.current && pcRef.current) {
-      pcRef.current.removeTrack(displaySender.current);
-      await negotiate(pcRef.current).catch(() => undefined);
-      if (localVideo.current) localVideo.current.srcObject = null;
-    }
-    displayStream.current = null;
-    displaySender.current = null;
-    setSharing(false);
-    setStatus("Compartilhamento encerrado");
-  }, [negotiate, role]);
+  const stopScreenShare = useCallback(() => {
+    // The track's "ended" handler performs the correct restore/renegotiation once.
+    displayStream.current?.getTracks().forEach((track) => track.stop());
+  }, []);
 
   useEffect(() => {
     setScreenSupported(typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia);
