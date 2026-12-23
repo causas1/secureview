@@ -52,6 +52,14 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     pc.ontrack = (event) => {
       if (remoteVideo.current) {
         remoteVideo.current.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+        // Ask supported browsers for the smallest practical receiver buffer.
+        const receiver = pc.getReceivers().find((item) => item.track.id === event.track.id);
+        if (receiver && "playoutDelayHint" in receiver) {
+          (receiver as RTCRtpReceiver & { playoutDelayHint?: number }).playoutDelayHint = 0;
+        }
+        if (receiver && "jitterBufferTarget" in receiver) {
+          (receiver as RTCRtpReceiver & { jitterBufferTarget?: number }).jitterBufferTarget = 0;
+        }
         void remoteVideo.current.play().catch(() => undefined);
       }
     };
@@ -70,9 +78,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
-      parameters.encodings[0].maxBitrate = 3_000_000;
-      parameters.encodings[0].maxFramerate = 30;
-      parameters.degradationPreference = "balanced";
+      parameters.encodings[0].maxBitrate = 8_000_000;
+      parameters.encodings[0].maxFramerate = 120;
+      // Prefer keeping motion smooth; WebRTC may lower resolution under bandwidth pressure.
+      parameters.degradationPreference = "maintain-framerate";
       await sender.setParameters(parameters);
     } catch {
       // Some mobile browsers expose fewer encoder controls; let WebRTC negotiate safely.
@@ -88,7 +97,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera indisponível neste navegador.");
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 1080, max: 1920 }, height: { ideal: 1920, max: 1920 }, frameRate: { ideal: 30, max: 30 } },
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920, max: 1920 },
+            height: { ideal: 1920, max: 1920 },
+            frameRate: { ideal: 60, max: 120 },
+          },
         });
         cameraStream.current = stream;
         if (localVideo.current) {
@@ -96,7 +110,13 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           await localVideo.current.play().catch(() => undefined);
         }
         const track = stream.getVideoTracks()[0];
-        if (track) { cameraSender.current = pc.addTrack(track, stream); await configureHighQuality(cameraSender.current); }
+        if (track) {
+          track.contentHint = "motion";
+          cameraSender.current = pc.addTrack(track, stream);
+          await configureHighQuality(cameraSender.current);
+          const actual = track.getSettings();
+          setStatus(`Câmera ativa · ${actual.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"}`);
+        }
         await negotiate(pc);
         setStatus("Transmissão iniciada; aguardando o visualizador");
       } else {
@@ -254,7 +274,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera") : (busy ? "Preparando…" : "Conectar")}</button>
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      <p className="dash-footer">A captura só começa após autorização do sistema. A qualidade e a taxa de quadros são negociadas conforme o aparelho, navegador e rede; 30 FPS é a meta inicial; a taxa real depende do aparelho e da rede.</p>
+      <p className="dash-footer">A captura só começa após autorização do sistema. A transmissão solicita até 120 FPS e prioriza baixa latência; a taxa real depende da câmera, navegador, tela e rede.</p>
     </section>
   );
 }
