@@ -566,3 +566,20 @@ body { min-height: 100svh; display: flex; flex-direction: column; }
   background: rgba(5,9,15,.32);
 }
 .site-credit span { color: #a9d982; font-weight: 700; }
+
+
+/* SecureView brand mark visibility and consistent sizing */
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: linear-gradient(145deg, rgba(120, 230, 112, .13), rgba(52, 156, 78, .08));
+  border: 1px solid rgba(157, 242, 111, .38);
+  box-shadow: 0 0 22px rgba(125, 232, 93, .16), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.brand-mark svg {
+  display: block;
+  width: 27px;
+  height: 27px;
+}
