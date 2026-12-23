@@ -29,8 +29,9 @@ export async function createPairingSession(formData: FormData) {
 export async function reviewPairingRequest(formData: FormData) {
   const requestId = String(formData.get("request_id") ?? "");
   const cameraId = String(formData.get("camera_id") ?? "");
+  const sessionId = String(formData.get("session_id") ?? "");
   const approve = String(formData.get("decision") ?? "") === "approve";
-  if (!/^[0-9a-f-]{36}$/i.test(requestId) || !/^[0-9a-f-]{36}$/i.test(cameraId)) {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId) || !/^[0-9a-f-]{36}$/i.test(cameraId) || !/^[0-9a-f-]{36}$/i.test(sessionId)) {
     redirect("/dashboard?error=request");
   }
   const supabase = await createClient();
@@ -42,5 +43,5 @@ export async function reviewPairingRequest(formData: FormData) {
   });
   if (error) redirect(`/camera/${cameraId}?error=review`);
   revalidatePath(`/camera/${cameraId}`);
-  redirect(`/camera/${cameraId}?reviewed=1`);
+  redirect(`/camera/${cameraId}?session=${sessionId}&reviewed=1`);
 }
