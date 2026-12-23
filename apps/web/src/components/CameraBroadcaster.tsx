@@ -75,10 +75,20 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     if (busy || active) return;
     setBusy(true);
     try {
-      const media = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      const videoOnly = await navigator.mediaDevices.getUserMedia({
+        audio: false,
         video: { facingMode: { ideal: facing }, width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } },
       });
+      const media = new MediaStream(videoOnly.getVideoTracks());
+      try {
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        audioOnly.getAudioTracks().forEach((track) => media.addTrack(track));
+      } catch {
+        // A missing microphone must never block camera video.
+      }
       streamRef.current = media;
       if (video.current) {
         video.current.srcObject = media;
