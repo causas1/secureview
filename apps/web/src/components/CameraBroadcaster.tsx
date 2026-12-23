@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Signal = { id: string; sender_id: string; message_type: "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type Peer = { pc: RTCPeerConnection; channel: RTCDataChannel; queuedIce: RTCIceCandidateInit[] };
-type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
+type DetectionMessage = { type: "detection"; persons: number };
 
 export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sessionId: string; peerIds: string[]; userId: string }) {
   const supabase = useMemo(() => createClient(), []);
@@ -104,7 +104,7 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
           const predictions = await model.detect(canvas, 5, 0.5);
           const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
           setPersonCount(persons);
-          const payload: DetectionMessage = { type: "detection", persons, animals: [] };
+          const payload: DetectionMessage = { type: "detection", persons };
           const encoded = JSON.stringify(payload);
           for (const peer of peers.current.values()) {
             if (peer.channel.readyState === "open" && peer.channel.bufferedAmount < 64_000) {
