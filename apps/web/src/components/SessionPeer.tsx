@@ -210,7 +210,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
     } catch { /* Let WebRTC negotiate safely on browsers with fewer controls. */ }
   }, []);
 
-  const startPersonAnimalDetection = useCallback(async (stream: MediaStream) => {
+  const startPersonDetection = useCallback(async (stream: MediaStream) => {
     detectionCancelled.current = false;
     setAiStatus("Carregando modelo de detecção…");
     try {
@@ -220,7 +220,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
       const cocoSsd = await import("@tensorflow-models/coco-ssd");
       const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
       if (detectionCancelled.current || cameraStream.current !== stream) return;
-      setAiStatus("Detecção de pessoas e animais ativa");
+      setAiStatus("Detecção de pessoas ativa");
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d", { willReadFrequently: true });
       const detectFrame = async () => {
@@ -238,12 +238,9 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
           context.drawImage(video, 0, 0, width, height);
           const predictions = await model.detect(canvas, 8, 0.5);
           const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
-          const animals = [...new Set(predictions
-            .filter((item) => ANIMAL_LABELS.has(item.class) && item.score >= 0.58)
-            .map((item) => item.class))];
           const channel = dataChannel.current;
           if (channel?.readyState === "open") {
-            const payload: DetectionMessage = { type: "detection", persons, animals };
+            const payload: DetectionMessage = { type: "detection", persons };
             channel.send(JSON.stringify(payload));
           }
         }
@@ -324,7 +321,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
         const videoTrack = stream.getVideoTracks()[0];
         const actual = videoTrack?.getSettings();
         setStatus(`Câmera ligada · ${actual?.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"} · microfone ${microphoneAvailable ? "ativo" : "indisponível"}`);
-        void startPersonAnimalDetection(stream);
+        void startPersonDetection(stream);
         const sendTelemetry = async () => {
           let battery: number | null = null;
           let charging: boolean | null = null;
@@ -367,7 +364,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
     } finally {
       setBusy(false);
     }
-  }, [busy, configureHighQuality, ensurePeer, negotiate, role, send, sessionId, startPersonAnimalDetection, supabase, userId]);
+  }, [busy, configureHighQuality, ensurePeer, negotiate, role, send, sessionId, startPersonDetection, supabase, userId]);
 
   const enableAudio = async () => {
     const video = remoteVideo.current;
@@ -537,7 +534,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
     if (alertTimer.current) window.clearTimeout(alertTimer.current);
     setPersonAlert(false);
     setPersonCount(0);
-    setAnimalDetected(false);
     setAudioEnabled(false);
     setCameraActive(false);
     setMicEnabled(true);
@@ -576,7 +572,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
   return (
     <section className="dash-panel session-panel">
       <div className="section-heading session-heading">
-        <div><div className="eyebrow">SECUREVIEW · LIVE</div><h2>{role === "camera" ? "Estação de transmissão" : "Central de visualização"}</h2><p className="muted">Vídeo e áudio via WebRTC; análise de pessoas e animais feita localmente no aparelho da câmera.</p></div>
+        <div><div className="eyebrow">SECUREVIEW · LIVE</div><h2>{role === "camera" ? "Estação de transmissão" : "Central de visualização"}</h2><p className="muted">Vídeo e áudio via WebRTC; detecção de pessoas feita localmente no aparelho da câmera.</p></div>
         <span className="status-pill"><i />{status}</span>
       </div>
       <div className="camera-frame session-camera-frame" style={frameStyle}>
