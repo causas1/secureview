@@ -1,0 +1,14 @@
+{
+  "name": "secureview",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @secureview/web",
+    "build": "npm run build --workspace @secureview/web",
+    "start": "npm run start --workspace @secureview/web",
+    "typecheck": "npm run typecheck --workspace @secureview/web"
+  }
+}
