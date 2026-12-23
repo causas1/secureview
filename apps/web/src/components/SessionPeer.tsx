@@ -246,7 +246,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           }
         }
         if (!detectionCancelled.current && cameraStream.current === stream) {
-          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), document.hidden ? 1800 : 900);
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), document.hidden ? 1800 : 450);
         }
       };
       void detectFrame();
