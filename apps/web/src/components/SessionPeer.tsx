@@ -71,6 +71,19 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     }
   }, []);
 
+  const configureHighQuality = useCallback(async (sender: RTCRtpSender) => {
+    try {
+      const parameters = sender.getParameters();
+      if (!parameters.encodings?.length) parameters.encodings = [{}];
+      parameters.encodings[0].maxBitrate = 12_000_000;
+      parameters.encodings[0].maxFramerate = 60;
+      parameters.degradationPreference = "maintain-resolution";
+      await sender.setParameters(parameters);
+    } catch {
+      // Some mobile browsers expose fewer encoder controls; let WebRTC negotiate safely.
+    }
+  }, []);
+
   const start = useCallback(async () => {
     if (busy) return;
     setBusy(true);
@@ -80,7 +93,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera indisponível neste navegador.");
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 60 } },
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 60, max: 60 } },
         });
         cameraStream.current = stream;
         if (localVideo.current) {
@@ -88,7 +101,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           await localVideo.current.play().catch(() => undefined);
         }
         const track = stream.getVideoTracks()[0];
-        if (track) cameraSender.current = pc.addTrack(track, stream);
+        if (track) { cameraSender.current = pc.addTrack(track, stream); await configureHighQuality(cameraSender.current); }
         await negotiate(pc);
         setStatus("Transmissão iniciada; aguardando o visualizador");
       } else {
@@ -101,7 +114,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     } finally {
       setBusy(false);
     }
-  }, [busy, ensurePeer, negotiate, role]);
+  }, [busy, configureHighQuality, ensurePeer, negotiate, role]);
 
   const startScreenShare = useCallback(async () => {
     if (!navigator.mediaDevices?.getDisplayMedia || !pcRef.current || busy || sharing) return;
@@ -120,6 +133,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         displaySender.current = cameraSender.current;
       } else {
         displaySender.current = pcRef.current.addTrack(track, stream);
+        await configureHighQuality(displaySender.current);
         await negotiate(pcRef.current);
       }
       if (localVideo.current) {
@@ -148,7 +162,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     } finally {
       setBusy(false);
     }
-  }, [busy, negotiate, role, sharing]);
+  }, [busy, configureHighQuality, negotiate, role, sharing]);
 
   const stopScreenShare = useCallback(() => {
     // The track's "ended" handler performs the correct restore/renegotiation once.
