@@ -424,7 +424,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         {role === "viewer" && !audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática pode errar e não substitui uma avaliação humana; o modelo reconhece apenas algumas classes comuns de animais. A transmissão solicita até 120 FPS, conforme os limites dos aparelhos e da rede.</p>
+      <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática pode errar e não substitui uma avaliação humana; o modelo reconhece apenas algumas classes comuns de animais. A transmissão solicita até 30 FPS para priorizar estabilidade; a taxa real depende dos aparelhos e da rede.</p>
     </section>
   );
 }
