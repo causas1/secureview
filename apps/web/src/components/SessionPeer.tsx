@@ -49,6 +49,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const [animalDetected, setAnimalDetected] = useState(false);
   const [personAlert, setPersonAlert] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [micEnabled, setMicEnabled] = useState(true);
 
   const addAlert = useCallback((title: string, detail: string, level: AlertEntry["level"] = "info") => {
     const entry: AlertEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), title, detail, level };
@@ -262,10 +264,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     try {
       const pc = ensurePeer();
       if (role === "camera") {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera e microfone indisponíveis neste navegador.");
-        dataChannel.current = pc.createDataChannel("secureview-detections");
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Este navegador não disponibiliza acesso à câmera. Abra o SecureView em HTTPS no Chrome ou Safari.");
+        // A câmera é essencial; o microfone é opcional e nunca deve impedir o vídeo.
+        const videoOnly = await navigator.mediaDevices.getUserMedia({
+          audio: false,
           video: {
             facingMode: { ideal: cameraFacing.current },
             width: { ideal: 1280, max: 1920 },
@@ -273,10 +275,32 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
             frameRate: { ideal: 30, max: 30 },
           },
         });
+        const stream = new MediaStream(videoOnly.getVideoTracks());
+        let microphoneAvailable = false;
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false,
+          });
+          audioOnly.getAudioTracks().forEach((track) => stream.addTrack(track));
+          microphoneAvailable = audioOnly.getAudioTracks().length > 0;
+        } catch {
+          // Continue with video if microphone permission/device is unavailable.
+        }
         cameraStream.current = stream;
         if (localVideo.current) {
           localVideo.current.srcObject = stream;
-          await localVideo.current.play().catch(() => undefined);
+          await localVideo.current.play();
+        }
+        if (!dataChannel.current || dataChannel.current.readyState === "closed") {
+          const channel = pc.createDataChannel("secureview-detections");
+          dataChannel.current = channel;
+          channel.onmessage = (event) => {
+            try {
+              const data = JSON.parse(String(event.data)) as PeerMessage;
+              if (data.type === "command" && data.action === "switch-camera") setPendingCameraSwitch(true);
+            } catch { /* Ignore malformed control messages. */ }
+          };
         }
         for (const track of stream.getTracks()) {
           const sender = pc.addTrack(track, stream);
@@ -284,10 +308,13 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
             track.contentHint = "motion";
             cameraSender.current = sender;
             await configureHighQuality(sender);
-            const actual = track.getSettings();
-            setStatus(`Câmera ativa · ${actual.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"}`);
           }
         }
+        setCameraActive(true);
+        setMicEnabled(microphoneAvailable);
+        const videoTrack = stream.getVideoTracks()[0];
+        const actual = videoTrack?.getSettings();
+        setStatus(`Câmera ligada · ${actual?.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"} · microfone ${microphoneAvailable ? "ativo" : "indisponível"}`);
         void startPersonAnimalDetection(stream);
         const sendTelemetry = async () => {
           let battery: number | null = null;
@@ -313,10 +340,20 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         setStatus("Pronto para receber câmera, áudio e alertas");
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Não foi possível iniciar");
+      const reason = error instanceof Error ? error.message : "Não foi possível iniciar a câmera.";
+      setStatus(reason.includes("NotAllowedError") || reason.toLowerCase().includes("permission")
+        ? "Permissão negada. Autorize a câmera nas configurações do navegador e tente novamente."
+        : reason.includes("NotFoundError") ? "Nenhuma câmera disponível neste aparelho."
+        : reason.includes("NotReadableError") ? "A câmera está sendo usada por outro aplicativo. Feche-o e tente novamente."
+        : reason);
       cameraStream.current?.getTracks().forEach((track) => track.stop());
       cameraStream.current = null;
+      setCameraActive(false);
       detectionCancelled.current = true;
+      dataChannel.current?.close();
+      dataChannel.current = null;
+      pcRef.current?.close();
+      pcRef.current = null;
     } finally {
       setBusy(false);
     }
@@ -493,6 +530,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     setPersonCount(0);
     setAnimalDetected(false);
     setAudioEnabled(false);
+    setCameraActive(false);
+    setMicEnabled(true);
     setAiStatus("IA aguardando");
     previousPersonCount.current = 0;
     setLocalAspect(null);
@@ -566,10 +605,22 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         <div><span>BITRATE</span><strong>{metrics.bitrate ? metrics.bitrate + " Mbps" : "—"}</strong></div>
         <div><span>TRANSPORTE</span><strong>WebRTC</strong></div>
       </div>
-      <div className="camera-actions session-actions">
-        <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera e microfone") : (busy ? "Preparando…" : "Conectar")}</button>
-        {role === "viewer" && !audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
-        <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
+      <div className="camera-actions session-actions sv-main-controls">
+        {role === "camera" ? <>
+          <button className="primary-button sv-record-button" type="button" onClick={start} disabled={busy || cameraActive}>{busy ? "Ligando câmera…" : cameraActive ? "Câmera ligada" : "Ligar câmera"}</button>
+          <button className="secondary-button" type="button" onClick={() => void confirmCameraSwitch()} disabled={!cameraActive}>Trocar câmera</button>
+          <button className="secondary-button" type="button" onClick={() => {
+            const track = cameraStream.current?.getAudioTracks()[0];
+            if (!track) { setStatus("Microfone indisponível ou sem permissão."); return; }
+            track.enabled = !track.enabled;
+            setMicEnabled(track.enabled);
+          }} disabled={!cameraActive || !cameraStream.current?.getAudioTracks().length}>{micEnabled ? "Silenciar microfone" : "Ativar microfone"}</button>
+          <button className="secondary-button sv-stop-button" type="button" onClick={stop} disabled={!cameraActive && !pcRef.current}>Encerrar transmissão</button>
+        </> : <>
+          <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado"}>{busy ? "Conectando…" : "Conectar à câmera"}</button>
+          {!audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
+          <button className="secondary-button sv-stop-button" type="button" onClick={stop}>Encerrar sessão</button>
+        </>}
       </div>
       <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática pode errar e não substitui uma avaliação humana; o modelo reconhece apenas algumas classes comuns de animais. A transmissão solicita até 30 FPS para priorizar estabilidade; a taxa real depende dos aparelhos e da rede.</p>
     </section>
