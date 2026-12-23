@@ -69,7 +69,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
     if (role !== "viewer") return;
     try {
       const raw = window.localStorage.getItem("secureview-alert-history-v1");
-      if (raw) { const parsed = JSON.parse(raw) as AlertEntry[]; if (Array.isArray(parsed)) setAlertHistory(parsed.slice(0, 30)); }
+      if (raw) { const parsed = JSON.parse(raw) as Partial<AlertEntry>[]; if (Array.isArray(parsed)) setAlertHistory(parsed.slice(0, 30).map((item) => ({ ...item, category: item.category ?? (/pessoa|animal|movimento/i.test(item.title ?? "") ? "motion" : /conexão|conexao|reconect|rede/i.test(item.title ?? "") ? "connection" : "system") })) as AlertEntry[]); }
     } catch { /* Storage unavailable. */ }
   }, [role]);
   useEffect(() => {
