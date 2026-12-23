@@ -524,3 +524,16 @@ body {
  .count-chip { display:none; }
  .roadmap { grid-template-columns:1fr; }
 }
+
+
+/* Brand contrast fix: dark emblem plate, luminous mark */
+.brand-mark,
+.home-header .brand-mark,
+.dash-header .brand-mark,
+.dash-footer .brand-mark {
+  background: linear-gradient(145deg,#172536 0%,#0b1420 100%) !important;
+  border: 1px solid rgba(183,244,139,.38) !important;
+  box-shadow: 0 0 0 4px rgba(163,243,107,.045), 0 8px 24px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.08) !important;
+  color: #efffe3 !important;
+}
+.brand-mark svg { filter: drop-shadow(0 1px 5px rgba(193,255,151,.22)); }
