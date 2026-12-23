@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requestCameraAccess } from "./actions";
 import SessionPeer from "@/components/SessionPeer";
 import PairingWaiter from "@/components/PairingWaiter";
+import ReconnectEntry from "@/components/ReconnectEntry";
 
 type Props = { searchParams: Promise<{ error?: string; request?: string }> };
 
@@ -22,10 +23,10 @@ export default async function ConnectPage({ searchParams }: Props) {
   return <main className="dashboard-shell">
     <header className="dash-header"><Link href="/dashboard" className="brand"><span className="brand-mark">S</span> SecureView</Link><Link href="/dashboard" className="text-button">Voltar ao painel</Link></header>
     <section className="dash-welcome"><div><div className="eyebrow">APARELHO VISUALIZADOR</div><h1>Conectar a uma câmera</h1><p className="muted">Digite o código exibido no aparelho transmissor.</p></div></section>
-    {!query.request ? <section className="dash-panel" style={{ maxWidth: 520 }}>
+    {!query.request ? <><ReconnectEntry/><section className="dash-panel" style={{ maxWidth: 520 }}>
       <h2>Inserir código</h2><form action={requestCameraAccess} className="auth-form"><label htmlFor="code">Código de quatro dígitos</label><input id="code" name="code" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} required placeholder="0000"/><button className="primary-button">Solicitar acesso</button></form>
       {query.error && <div className="notice error" style={{ marginTop: 14 }}>Código inválido, expirado ou já utilizado.</div>}
-    </section> : pairing?.request_status === "approved" && pairing.requester_id === user.id ? <SessionPeer sessionId={pairing.session_id} peerId={pairing.owner_id} userId={user.id} role="viewer"/> :
+    </section></> : pairing?.request_status === "approved" && pairing.requester_id === user.id ? <SessionPeer sessionId={pairing.session_id} peerId={pairing.owner_id} userId={user.id} role="viewer" requestId={query.request}/> :
       pairing?.request_status === "pending" ? <PairingWaiter requestId={query.request!} /> :
       <div className="notice error">Solicitação não encontrada, recusada ou expirada. Gere um novo código no aparelho transmissor.</div>}
     <p className="dash-footer">O vídeo só será exibido após a aprovação do proprietário e o início da conexão neste aparelho.</p>
