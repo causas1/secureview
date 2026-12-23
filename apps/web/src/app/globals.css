@@ -189,3 +189,17 @@ body { background: #080f1a; background-image: radial-gradient(ellipse at 15% -10
  .sv-main-controls .sv-stop-button{margin-left:0}
  .session-camera-frame{min-height:190px}
 }
+
+
+/* Alert taxonomy and prominent session actions */
+.sv-alert-filters{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px}
+.sv-alert-filters button{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(255,255,255,.025);color:#aebfd0;font-size:10px;font-weight:750}
+.sv-alert-filters button.active{background:rgba(99,230,189,.12);border-color:rgba(99,230,189,.4);color:#c9ffec}
+.sv-alert-filters button span{padding:2px 6px;border-radius:20px;background:rgba(255,255,255,.08);font-size:9px}
+.sv-alert-entry{position:relative}
+.sv-alert-category{margin-left:auto;flex:0 0 auto;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.06);color:#9db2c6;font-size:8px;font-weight:850;letter-spacing:.06em}
+.sv-alert-entry.motion{border-left-color:#e8b65f}
+.sv-alert-entry.connection{border-left-color:#70aaff}
+.sv-alert-entry.system{border-left-color:#63e6bd}
+.sv-main-controls{position:relative;z-index:2;scroll-margin-top:90px}
+@media(max-width:600px){.sv-alert-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.sv-alert-filters button{justify-content:space-between}.sv-alert-entry{flex-wrap:wrap}.sv-alert-category{margin-left:auto}}
