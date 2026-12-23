@@ -11,7 +11,7 @@ export async function requestCameraAccess(formData: FormData) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
   const codeHash = createHash("sha256").update(code).digest("hex");
-  const { error } = await supabase.rpc("request_camera_access", { p_code_hash: codeHash });
-  if (error) redirect("/connect?error=expired");
-  redirect("/connect?requested=1");
+  const { data: requestId, error } = await supabase.rpc("request_camera_access", { p_code_hash: codeHash });
+  if (error || !requestId) redirect("/connect?error=expired");
+  redirect(`/connect?request=${requestId}`);
 }
