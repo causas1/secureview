@@ -136,10 +136,11 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         reconnectAttempts.current = 0;
         setReconnecting(false);
         addAlert("Conexão restabelecida", "O vídeo voltou a ficar ativo.", "info");
-      } else if ((s === "disconnected" || s === "failed") && role === "camera" && reconnectTimer.current === null) {
-        addAlert("Conexão instável", "Tentando restabelecer a transmissão.", "warning");
-        setReconnecting(true);
-        const retryIce = async () => {
+      } else if (s === "disconnected" || s === "failed") {
+        addAlert("Conexão instável", "A transmissão foi interrompida ou está tentando se recuperar.", "warning");
+        if (role === "camera" && reconnectTimer.current === null) {
+          setReconnecting(true);
+          const retryIce = async () => {
           reconnectTimer.current = null;
           if (pcRef.current !== pc || pc.connectionState === "closed" || pc.connectionState === "connected") return;
           if (reconnectAttempts.current >= 5) { setReconnecting(false); setStatus("Reconexão esgotada — verifique a rede"); return; }
@@ -149,7 +150,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
             if (pc.connectionState !== "connected") void retryIce();
           }, 6000);
         };
-        reconnectTimer.current = window.setTimeout(() => void retryIce(), (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
+          reconnectTimer.current = window.setTimeout(() => void retryIce(), (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
+        }
       }
     };
     pc.ondatachannel = (event) => {
