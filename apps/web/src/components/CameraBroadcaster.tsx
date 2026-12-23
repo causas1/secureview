@@ -165,6 +165,43 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     for (const id of peerIds.slice(0, 2)) void addViewer(id, streamRef.current).catch(() => setStatus("Falha ao conectar um visualizador"));
   }, [active, addViewer, peerIds]);
 
+  // Keep the approved viewer list synchronized while the camera is already live.
+  // This avoids relying only on a full page refresh when the second phone is approved.
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    let syncing = false;
+    const syncApprovedViewers = async () => {
+      if (!alive || syncing || !streamRef.current) return;
+      syncing = true;
+      try {
+        const { data, error } = await supabase
+          .from("session_participants")
+          .select("user_id")
+          .eq("session_id", sessionId)
+          .eq("role", "viewer")
+          .is("revoked_at", null)
+          .limit(2);
+        if (error) throw error;
+        const stream = streamRef.current;
+        if (!stream || !alive) return;
+        for (const participant of data ?? []) {
+          const viewerId = participant.user_id as string;
+          if (viewerId && !peers.current.has(viewerId)) {
+            await addViewer(viewerId, stream);
+          }
+        }
+      } catch {
+        if (alive) setStatus("Atualizando a lista de visualizadores…");
+      } finally {
+        syncing = false;
+      }
+    };
+    void syncApprovedViewers();
+    const timer = window.setInterval(() => void syncApprovedViewers(), 1500);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [active, addViewer, sessionId, supabase]);
+
   useEffect(() => {
     if (!active) return;
     let alive = true;
