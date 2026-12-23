@@ -632,7 +632,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
           }} disabled={!cameraActive || !cameraStream.current?.getAudioTracks().length}>{micEnabled ? "Silenciar microfone" : "Ativar microfone"}</button>
           <button className="secondary-button sv-stop-button" type="button" onClick={stop} disabled={!cameraActive && !pcRef.current}>Encerrar transmissão</button>
         </> : <>
-          <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado"}>{busy ? "Conectando…" : "Conectar à câmera"}</button>
+          <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado"}>{busy ? "Conectando…" : requestId ? "Reentrar na transmissão" : "Conectar à câmera"}</button>
           {!audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
           <button className="secondary-button sv-stop-button" type="button" onClick={stop}>Encerrar sessão</button>
         </>}
