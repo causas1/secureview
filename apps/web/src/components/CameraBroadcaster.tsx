@@ -113,7 +113,7 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
           }
         }
         if (!detectionCancelled.current && streamRef.current === stream) {
-          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Sensor indisponível; vídeo continua ativo")), document.hidden ? 1800 : 900);
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Sensor indisponível; vídeo continua ativo")), document.hidden ? 1800 : 350);
         }
       };
       void detectFrame();
@@ -148,6 +148,7 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
       }
       setMicOn(media.getAudioTracks().length > 0);
       setActive(true);
+      void startPersonDetection(media);
       const targets = peerIds.slice(0, 2);
       for (const id of targets) await addViewer(id, media);
       setStatus(targets.length ? "Conectando até dois visualizadores…" : "Câmera ligada; aguardando aprovação");
@@ -257,6 +258,6 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
       <button className="secondary-button" type="button" disabled={!active} onClick={() => void switchCamera()}>Trocar câmera</button>
       <button className="secondary-button sv-stop-button" type="button" disabled={!active} onClick={() => void stop()}>Encerrar transmissão</button>
     </div>
-    <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. O sensor reconhece pessoas no próprio celular e envia apenas a contagem aos visualizadores. Para priorizar a fluidez com duas conexões, a análise é reduzida para cerca de uma vez por segundo.</p>
+    <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. O sensor reconhece pessoas no próprio celular e envia apenas a contagem aos visualizadores. Para priorizar a fluidez com duas conexões, a análise ocorre a cada 350 ms em primeiro plano e é reduzida em segundo plano.</p>
   </section>;
 }
