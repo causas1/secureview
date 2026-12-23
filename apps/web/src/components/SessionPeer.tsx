@@ -35,6 +35,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const telemetryTimer = useRef<number | null>(null);
   const cameraFacing = useRef<"environment" | "user">("environment");
   const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const [pendingCameraSwitch, setPendingCameraSwitch] = useState(false);
   const [cameraInfo, setCameraInfo] = useState<CameraTelemetry | null>(null);
   const [alertHistory, setAlertHistory] = useState<AlertEntry[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
@@ -166,21 +167,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           if (data.type === "detection" && alertsEnabled) receiveDetection(data);
           if (data.type === "telemetry") setCameraInfo(data as CameraTelemetry);
           if (data.type === "command" && data.action === "switch-camera" && role === "camera") {
-            void (async () => {
-              const nextFacing = cameraFacing.current === "environment" ? "user" : "environment";
-              const replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
-              const nextTrack = replacement.getVideoTracks()[0];
-              const sender = cameraSender.current;
-              if (!nextTrack || !sender) { replacement.getTracks().forEach((track) => track.stop()); return; }
-              nextTrack.contentHint = "motion";
-              await sender.replaceTrack(nextTrack);
-              const current = cameraStream.current;
-              current?.getVideoTracks().forEach((track) => { current.removeTrack(track); track.stop(); });
-              current?.addTrack(nextTrack);
-              if (localVideo.current && current) localVideo.current.srcObject = current;
-              cameraFacing.current = nextFacing;
-              setStatus(nextFacing === "environment" ? "Câmera traseira ativa" : "Câmera frontal ativa");
-            })().catch(() => setStatus("Não foi possível alternar a câmera"));
+            setPendingCameraSwitch(true);
+            setStatus("O visualizador solicitou alternar a câmera — confirme neste aparelho");
           }
         } catch { /* Ignore malformed data-channel messages. */ }
       };
@@ -440,6 +428,26 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     if (video?.videoWidth && video.videoHeight) setRemoteAspect(video.videoWidth / video.videoHeight);
   };
 
+  const confirmCameraSwitch = async () => {
+    try {
+      const nextFacing = cameraFacing.current === "environment" ? "user" : "environment";
+      const replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+      const nextTrack = replacement.getVideoTracks()[0];
+      const sender = cameraSender.current;
+      if (!nextTrack || !sender) { replacement.getTracks().forEach((track) => track.stop()); return; }
+      nextTrack.contentHint = "motion";
+      await sender.replaceTrack(nextTrack);
+      const current = cameraStream.current;
+      current?.getVideoTracks().forEach((track) => { current.removeTrack(track); track.stop(); });
+      current?.addTrack(nextTrack);
+      if (localVideo.current && current) localVideo.current.srcObject = current;
+      cameraFacing.current = nextFacing;
+      setPendingCameraSwitch(false);
+      setStatus(nextFacing === "environment" ? "Câmera traseira ativa" : "Câmera frontal ativa");
+      addAlert("Câmera alternada", "A troca foi confirmada no aparelho transmissor.", "info");
+    } catch { setStatus("Alternância cancelada ou indisponível"); setPendingCameraSwitch(false); }
+  };
+
   const sendViewerCommand = (action: RemoteCommand["action"]) => {
     const channel = dataChannel.current;
     if (role !== "viewer" || channel?.readyState !== "open") { addAlert("Comando não enviado", "O canal de controle ainda não está conectado.", "warning"); return; }
@@ -528,6 +536,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
       </div>
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
+      {role === "camera" && pendingCameraSwitch && <div className="sv-camera-confirm"><strong>Solicitação do visualizador</strong><span>Deseja alternar entre a câmera frontal e traseira?</span><div><button type="button" className="primary-button" onClick={() => void confirmCameraSwitch()}>Confirmar troca</button><button type="button" className="secondary-button" onClick={() => setPendingCameraSwitch(false)}>Recusar</button></div></div>}
       {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
       {role === "viewer" && <div className="sv-live-toolbar" aria-label="Ferramentas do visualizador">
         <button type="button" className="secondary-button" onClick={captureSnapshot}>Capturar imagem</button>
