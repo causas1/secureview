@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BrandMark from "@/components/BrandMark";
 import { signIn, signUp } from "./actions";
 
 type Props = { searchParams: Promise<{ error?: string; check_email?: string }> };
@@ -11,7 +12,7 @@ export default async function LoginPage({ searchParams }: Props) {
     signup: "Não foi possível criar a conta. Confira o e-mail e tente novamente.",
   };
   return <main className="auth-wrap">
-    <Link href="/" className="brand"><span className="brand-mark">S</span> SecureView</Link>
+    <Link href="/" className="brand"><BrandMark/> SecureView</Link>
     <section className="auth-card">
       <div className="eyebrow">ÁREA SEGURA</div>
       <h1>Acesse sua conta</h1>
