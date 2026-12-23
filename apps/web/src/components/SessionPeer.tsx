@@ -208,7 +208,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     pcRef.current?.close();
     pcRef.current = null;
     cameraSender.current = null;
-    displaySender.current = null;
     if (localVideo.current) localVideo.current.srcObject = null;
     if (remoteVideo.current) remoteVideo.current.srcObject = null;
     setLocalAspect(null);
@@ -252,7 +251,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera") : (busy ? "Preparando…" : "Conectar")}</button>
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      <p className="dash-footer">A captura só começa após autorização do sistema. A qualidade e a taxa de quadros são negociadas conforme o aparelho, navegador e rede; 60 FPS é uma meta, não uma garantia.</p>
+      <p className="dash-footer">A captura só começa após autorização do sistema. A qualidade e a taxa de quadros são negociadas conforme o aparelho, navegador e rede; 30 FPS é a meta inicial; a taxa real depende do aparelho e da rede.</p>
     </section>
   );
 }
