@@ -42,7 +42,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         <form action={registerDevice} className="auth-form">
           <label htmlFor="label">Nome do aparelho</label><input id="label" name="label" required maxLength={80} placeholder="Ex.: POCO — câmera da sala" />
           <label htmlFor="kind">Função</label><select id="kind" name="kind" defaultValue="camera"><option value="camera">Usar como câmera</option><option value="viewer">Usar para visualizar</option></select>
-          <button className="primary-button">Cadastrar dispositivo</button>
+          <button className="primary-button">Cadastrar dispositivo</button>\n          <Link href="/connect" className="secondary-button" style={{ textAlign: "center" }}>Conectar como visualizador</Link>
         </form>
       </aside>
     </section>
