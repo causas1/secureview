@@ -223,6 +223,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       const context = canvas.getContext("2d", { willReadFrequently: true });
       const detectFrame = async () => {
         if (detectionCancelled.current || cameraStream.current !== stream) return;
+        if (document.hidden) {
+          window.setTimeout(() => void detectFrame(), 1500);
+          return;
+        }
         const video = localVideo.current;
         if (video && video.readyState >= 2 && video.videoWidth && video.videoHeight && context) {
           const width = 192;
@@ -292,6 +296,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           try { if (batteryApi.getBattery) { const info = await batteryApi.getBattery(); battery = Math.round(info.level * 100); charging = info.charging; } } catch { /* Battery API optional. */ }
           const connection = (navigator as Navigator & { connection?: { effectiveType?: string; type?: string } }).connection;
           const payload: CameraTelemetry = { type: "telemetry", battery, charging, online: navigator.onLine, network: connection?.effectiveType || connection?.type || "não informado" };
+          setCameraInfo(payload);
           if (dataChannel.current?.readyState === "open") dataChannel.current.send(JSON.stringify(payload));
         };
         void sendTelemetry();
@@ -536,6 +541,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
       </div>
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
+      {role === "camera" && <div className="sv-camera-health"><span>REDE <strong>{cameraInfo?.online ? "Online" : "Sem conexão"}</strong></span><span>BATERIA <strong>{cameraInfo?.battery == null ? "Não disponível" : String(cameraInfo.battery) + "%"}</strong></span><span>CARREGAMENTO <strong>{cameraInfo?.charging == null ? "Desconhecido" : cameraInfo.charging ? "Sim" : "Não"}</strong></span></div>}
       {role === "camera" && pendingCameraSwitch && <div className="sv-camera-confirm"><strong>Solicitação do visualizador</strong><span>Deseja alternar entre a câmera frontal e traseira?</span><div><button type="button" className="primary-button" onClick={() => void confirmCameraSwitch()}>Confirmar troca</button><button type="button" className="secondary-button" onClick={() => setPendingCameraSwitch(false)}>Recusar</button></div></div>}
       {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
       {role === "viewer" && <div className="sv-live-toolbar" aria-label="Ferramentas do visualizador">
