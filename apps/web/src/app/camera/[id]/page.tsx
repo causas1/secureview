@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { createPairingSession, reviewPairingRequest } from "../actions";
+import { createPairingSession } from "../actions";
+import ApprovalRequests from "@/components/ApprovalRequests";
 import CameraPreview from "./preview";
 import SessionPeer from "@/components/SessionPeer";
 
@@ -39,17 +40,7 @@ export default async function CameraPage({ params, searchParams }: Props) {
       {!query.code ? <form action={createPairingSession}><input type="hidden" name="camera_id" value={camera.id}/><button className="primary-button">Gerar código de pareamento</button></form> :
         <div className="notice success" style={{ marginTop: 16 }}><strong style={{ display: "block", fontSize: 30, letterSpacing: 8 }}>{query.code}</strong><span>Compartilhe este código apenas com o seu outro aparelho. Ele expira automaticamente.</span></div>}
     </section>
-    {query.session && <section className="dash-panel approval-panel" style={{ marginTop: 20 }}>
-      <div className="section-heading"><div><div className="eyebrow">CONTROLE DE ACESSO</div><h2>Solicitações de dispositivos</h2><p className="muted">Revise quem está tentando acessar esta transmissão. Nenhum aparelho entra sem sua autorização.</p></div><span className="offline-pill">{requests.length} aguardando</span></div>
-      {!requests.length ? <div className="approval-empty">Tudo tranquilo por aqui. Novas solicitações aparecerão nesta área.</div> :
-        <div className="approval-list">{requests.map((request) => <article className="approval-card" key={request.id}>
-          <div className="approval-identity"><div className="approval-avatar">▣</div><div className="approval-copy"><strong>Dispositivo solicitante</strong><small>Pedido recebido em {new Date(request.created_at).toLocaleString("pt-BR")}</small><small>ID de solicitação: {request.id.slice(0, 8).toUpperCase()}</small></div></div>
-          <div className="approval-actions">
-            <form action={reviewPairingRequest}><input type="hidden" name="request_id" value={request.id}/><input type="hidden" name="camera_id" value={camera.id}/><input type="hidden" name="session_id" value={query.session}/><input type="hidden" name="decision" value="approve"/><button className="primary-button">✓ Aprovar</button></form>
-            <form action={reviewPairingRequest}><input type="hidden" name="request_id" value={request.id}/><input type="hidden" name="camera_id" value={camera.id}/><input type="hidden" name="session_id" value={query.session}/><input type="hidden" name="decision" value="reject"/><button className="secondary-button">Recusar</button></form>
-          </div>
-        </article>)}</div>}
-    </section>}
+    {query.session && <ApprovalRequests cameraId={camera.id} sessionId={query.session} initialRequests={requests} />}
     {query.session && approvedViewer ? <SessionPeer sessionId={query.session} peerId={approvedViewer} userId={user.id} role="camera"/> : null}
     <p className="dash-footer">A transmissão só começa após aprovação explícita do visualizador e autorização da câmera no navegador.</p>
   </main>;
