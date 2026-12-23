@@ -5,11 +5,12 @@ import { createClient } from "@/lib/supabase/client";
 
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer"; requestId?: string };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
-type DetectionMessage = { type: "detection"; persons: number };
+type DetectionMessage = { type: "detection"; persons: number; animals?: string[] };
 type RemoteCommand = { type: "command"; action: "switch-camera" };
 type PeerMessage = DetectionMessage | CameraTelemetry | RemoteCommand;
 type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
-type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info" };
+type AlertCategory = "motion" | "connection" | "system";
+type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info"; category: AlertCategory };
 
 const ANIMAL_LABELS = new Set(["bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"]);
 
@@ -38,6 +39,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
   const [pendingCameraSwitch, setPendingCameraSwitch] = useState(false);
   const [cameraInfo, setCameraInfo] = useState<CameraTelemetry | null>(null);
   const [alertHistory, setAlertHistory] = useState<AlertEntry[]>([]);
+  const [alertFilter, setAlertFilter] = useState<"all" | AlertCategory>("all");
   const [reconnecting, setReconnecting] = useState(false);
   const [status, setStatus] = useState("Aguardando início");
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
   const [micEnabled, setMicEnabled] = useState(true);
 
   const addAlert = useCallback((title: string, detail: string, level: AlertEntry["level"] = "info") => {
-    const entry: AlertEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), title, detail, level };
+    const category: AlertCategory = /pessoa|animal|movimento/i.test(title) ? "motion" : /conexão|conexao|reconect|rede/i.test(title) ? "connection" : "system";
+    const entry: AlertEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), title, detail, level, category };
     setAlertHistory((current) => [entry, ...current].slice(0, 30));
   }, []);
 
@@ -594,6 +597,23 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
         {!aspect && <div className="camera-frame-empty"><span className="camera-frame-icon">◉</span><strong>{role === "camera" ? "Estação pronta para transmitir" : "Aguardando sinal de vídeo"}</strong><span>A proporção será adaptada à fonte recebida.</span></div>}
         {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
       </div>
+      <div className="camera-actions session-actions sv-main-controls">
+        {role === "camera" ? <>
+          <button className="primary-button sv-record-button" type="button" onClick={start} disabled={busy || cameraActive}>{busy ? "Ligando câmera…" : cameraActive ? "Câmera ligada" : "Ligar câmera"}</button>
+          <button className="secondary-button" type="button" onClick={() => void confirmCameraSwitch()} disabled={!cameraActive}>Trocar câmera</button>
+          <button className="secondary-button" type="button" onClick={() => {
+            const track = cameraStream.current?.getAudioTracks()[0];
+            if (!track) { setStatus("Microfone indisponível ou sem permissão."); return; }
+            track.enabled = !track.enabled;
+            setMicEnabled(track.enabled);
+          }} disabled={!cameraActive || !cameraStream.current?.getAudioTracks().length}>{micEnabled ? "Silenciar microfone" : "Ativar microfone"}</button>
+          <button className="secondary-button sv-stop-button" type="button" onClick={stop} disabled={!cameraActive && !pcRef.current}>Encerrar transmissão</button>
+        </> : <>
+          <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado"}>{busy ? "Conectando…" : requestId ? "Reentrar na transmissão" : "Conectar à câmera"}</button>
+          {!audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
+          <button className="secondary-button sv-stop-button" type="button" onClick={stop}>Encerrar sessão</button>
+        </>}
+      </div>
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
       {role === "camera" && <div className="sv-camera-health"><span>REDE <strong>{cameraInfo?.online ? "Online" : "Sem conexão"}</strong></span><span>BATERIA <strong>{cameraInfo?.battery == null ? "Não disponível" : String(cameraInfo.battery) + "%"}</strong></span><span>CARREGAMENTO <strong>{cameraInfo?.charging == null ? "Desconhecido" : cameraInfo.charging ? "Sim" : "Não"}</strong></span></div>}
       {role === "camera" && pendingCameraSwitch && <div className="sv-camera-confirm"><strong>Solicitação do visualizador</strong><span>Deseja alternar entre a câmera frontal e traseira?</span><div><button type="button" className="primary-button" onClick={() => void confirmCameraSwitch()}>Confirmar troca</button><button type="button" className="secondary-button" onClick={() => setPendingCameraSwitch(false)}>Recusar</button></div></div>}
@@ -612,7 +632,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
           <div><span>REDE DA CÂMERA</span><strong>{cameraInfo?.online ? "Online" : cameraInfo ? "Offline" : "Aguardando"}</strong><small>{cameraInfo?.network || "Tipo de rede não informado"}</small></div>
           <div><span>CONEXÃO</span><strong>{reconnecting ? "Reconectando" : status}</strong><small>{reconnecting ? "Tentativas automáticas" : "Estado do WebRTC"}</small></div>
         </div>
-        <div className="sv-alert-list">{alertHistory.length ? alertHistory.map((entry) => <article key={entry.id} className={`sv-alert-entry ${entry.level}`}><span className="sv-alert-time">{new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span><div><strong>{entry.title}</strong><small>{entry.detail}</small></div></article>) : <p className="sv-alert-empty">Nenhum alerta registrado.</p>}</div>
+        <div className="sv-alert-filters" role="tablist" aria-label="Filtrar alertas">
+          {([["all","Todos"],["motion","Movimento"],["connection","Conexão"],["system","Sistema"]] as const).map(([value,label]) => <button key={value} type="button" role="tab" aria-selected={alertFilter === value} className={alertFilter === value ? "active" : ""} onClick={() => setAlertFilter(value)}>{label}<span>{value === "all" ? alertHistory.length : alertHistory.filter((item) => item.category === value).length}</span></button>)}
+        </div>
+        <div className="sv-alert-list">{alertHistory.filter((entry) => alertFilter === "all" || entry.category === alertFilter).length ? alertHistory.filter((entry) => alertFilter === "all" || entry.category === alertFilter).map((entry) => <article key={entry.id} className={`sv-alert-entry ${entry.level} ${entry.category}`}><span className="sv-alert-time">{new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span><div><strong>{entry.title}</strong><small>{entry.detail}</small></div><span className="sv-alert-category">{entry.category === "motion" ? "MOVIMENTO" : entry.category === "connection" ? "CONEXÃO" : "SISTEMA"}</span></article>) : <p className="sv-alert-empty">Nenhum evento nesta categoria.</p>}</div>
       </section>}
       <div className="session-metrics">
         <div><span>RESOLUÇÃO</span><strong>{metrics.resolution}</strong></div>
@@ -620,23 +643,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
         <div><span>BITRATE</span><strong>{metrics.bitrate ? metrics.bitrate + " Mbps" : "—"}</strong></div>
         <div><span>TRANSPORTE</span><strong>WebRTC</strong></div>
       </div>
-      <div className="camera-actions session-actions sv-main-controls">
-        {role === "camera" ? <>
-          <button className="primary-button sv-record-button" type="button" onClick={start} disabled={busy || cameraActive}>{busy ? "Ligando câmera…" : cameraActive ? "Câmera ligada" : "Ligar câmera"}</button>
-          <button className="secondary-button" type="button" onClick={() => void confirmCameraSwitch()} disabled={!cameraActive}>Trocar câmera</button>
-          <button className="secondary-button" type="button" onClick={() => {
-            const track = cameraStream.current?.getAudioTracks()[0];
-            if (!track) { setStatus("Microfone indisponível ou sem permissão."); return; }
-            track.enabled = !track.enabled;
-            setMicEnabled(track.enabled);
-          }} disabled={!cameraActive || !cameraStream.current?.getAudioTracks().length}>{micEnabled ? "Silenciar microfone" : "Ativar microfone"}</button>
-          <button className="secondary-button sv-stop-button" type="button" onClick={stop} disabled={!cameraActive && !pcRef.current}>Encerrar transmissão</button>
-        </> : <>
-          <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado"}>{busy ? "Conectando…" : requestId ? "Reentrar na transmissão" : "Conectar à câmera"}</button>
-          {!audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
-          <button className="secondary-button sv-stop-button" type="button" onClick={stop}>Encerrar sessão</button>
-        </>}
-      </div>
+
       <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática de pessoas pode errar e não substitui uma avaliação humana. A transmissão solicita até 30 FPS para priorizar estabilidade; a taxa real depende dos aparelhos e da rede.</p>
     </section>
   );
