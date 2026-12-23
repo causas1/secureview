@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
+type PeerMessage = DetectionMessage | CameraTelemetry;
 type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
 type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info" };
 
@@ -138,20 +139,24 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       } else if ((s === "disconnected" || s === "failed") && role === "camera" && reconnectTimer.current === null) {
         addAlert("Conexão instável", "Tentando restabelecer a transmissão.", "warning");
         setReconnecting(true);
-        reconnectTimer.current = window.setTimeout(async () => {
+        const retryIce = async () => {
           reconnectTimer.current = null;
-          if (pcRef.current !== pc || pc.connectionState === "closed") return;
+          if (pcRef.current !== pc || pc.connectionState === "closed" || pc.connectionState === "connected") return;
           if (reconnectAttempts.current >= 5) { setReconnecting(false); setStatus("Reconexão esgotada — verifique a rede"); return; }
           reconnectAttempts.current += 1;
           try { pc.restartIce(); await negotiate(pc); } catch { setStatus("Tentando recuperar a conexão…"); }
-        }, (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
+          reconnectTimer.current = window.setTimeout(() => {
+            if (pc.connectionState !== "connected") void retryIce();
+          }, 6000);
+        };
+        reconnectTimer.current = window.setTimeout(() => void retryIce(), (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
       }
     };
     pc.ondatachannel = (event) => {
       dataChannel.current = event.channel;
       event.channel.onmessage = (messageEvent) => {
         try {
-          const data = JSON.parse(String(messageEvent.data)) as DetectionMessage;
+          const data = JSON.parse(String(messageEvent.data)) as PeerMessage;
           if (data.type === "detection") receiveDetection(data);
           if (data.type === "telemetry") setCameraInfo(data as CameraTelemetry);
         } catch { /* Ignore malformed data-channel messages. */ }
