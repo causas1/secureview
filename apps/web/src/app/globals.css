@@ -110,3 +110,16 @@ body { background: #080f1a; background-image: radial-gradient(ellipse at 15% -10
  .stat-grid { grid-template-columns:1fr; }
  .stat-card { min-height:unset; }
 }
+
+
+/* Live audio + AI detection overlays */
+.sv-person-warning{position:absolute;z-index:8;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:rgba(120,12,22,.76);color:#fff;text-align:center;pointer-events:none;animation:sv-warning-in .16s ease-out}
+.sv-person-warning strong{font-size:clamp(28px,6vw,54px);font-weight:950;letter-spacing:.12em}
+.sv-person-warning span{font-size:clamp(15px,3vw,24px);font-weight:850;letter-spacing:.08em}
+.sv-person-warning small{font-size:13px;font-weight:700}
+.sv-animal-warning{position:absolute;z-index:7;right:12px;top:12px;padding:7px 10px;border-radius:8px;background:rgba(18,93,65,.92);border:1px solid rgba(115,235,183,.55);color:#c9ffe5;font-size:11px;font-weight:800;pointer-events:none}
+.sv-ai-status{margin:12px 0 0;color:#8ce8cb;font-size:11px}
+.sv-alert-summary{display:flex;flex-wrap:wrap;gap:10px;margin-top:13px}
+.sv-alert-summary span{padding:9px 12px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(5,13,23,.55);color:#b9c9d8;font-size:11px}
+@keyframes sv-warning-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.sv-person-warning{animation:none}}
