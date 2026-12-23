@@ -123,3 +123,26 @@ body { background: #080f1a; background-image: radial-gradient(ellipse at 15% -10
 .sv-alert-summary span{padding:9px 12px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(5,13,23,.55);color:#b9c9d8;font-size:11px}
 @keyframes sv-warning-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.sv-person-warning{animation:none}}
+
+
+/* SecureView alert center and camera health indicators */
+.sv-control-center{margin-top:18px;padding:18px;border:1px solid var(--sv-border);border-radius:15px;background:rgba(5,13,23,.52)}
+.sv-control-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.sv-control-head>div{display:grid;gap:5px}
+.sv-control-head strong{font-size:14px;color:#edf5fb}
+.sv-control-head small,.sv-alert-entry small{font-size:10px;color:#91a5ba}
+.sv-clear-alerts{border:1px solid var(--sv-border);border-radius:8px;padding:8px 10px;background:#172638;color:#c7d7e5;font-size:10px}
+.sv-device-indicators{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:13px}
+.sv-device-indicators>div{display:grid;gap:6px;padding:12px;border:1px solid var(--sv-border);border-radius:10px;background:rgba(255,255,255,.025)}
+.sv-device-indicators span{font-size:8px;letter-spacing:.1em;font-weight:800;color:#8198ae}
+.sv-device-indicators strong{font-size:14px;color:#e8f2fa;overflow-wrap:anywhere}
+.sv-device-indicators small{font-size:9px;color:#91a5ba}
+.sv-alert-list{display:grid;gap:7px;max-height:260px;overflow:auto}
+.sv-alert-entry{display:flex;gap:12px;align-items:flex-start;padding:11px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(255,255,255,.02)}
+.sv-alert-entry.warning{border-left:3px solid #e8b65f}
+.sv-alert-entry.info{border-left:3px solid #63e6bd}
+.sv-alert-time{font-variant-numeric:tabular-nums;font-size:9px;color:#8198ae;white-space:nowrap;padding-top:2px}
+.sv-alert-entry>div{display:grid;gap:4px}
+.sv-alert-entry strong{font-size:11px;color:#edf5fb}
+.sv-alert-empty{padding:15px;text-align:center;color:#91a5ba;font-size:11px}
+@media(max-width:600px){.sv-device-indicators{grid-template-columns:1fr}.sv-control-head{align-items:flex-start}.sv-clear-alerts{white-space:nowrap}}
