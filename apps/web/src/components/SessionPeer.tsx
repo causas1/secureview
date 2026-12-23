@@ -18,7 +18,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const seen = useRef(new Set<string>());
   const queuedIce = useRef<RTCIceCandidateInit[]>([]);
   const polling = useRef(false);
-  const statsTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastStats = useRef<{ bytes: number; at: number } | null>(null);
   const [status, setStatus] = useState("Aguardando início");
   const [busy, setBusy] = useState(false);
@@ -253,8 +252,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       lastStats.current = { bytes, at: now };
       setMetrics({ fps: Math.round(fps), bitrate, resolution });
     }, 2000);
-    statsTimer.current = timer;
-    return () => { window.clearInterval(timer); statsTimer.current = null; };
+    return () => { window.clearInterval(timer); };
   }, [status]);
 
   const updateLocalAspect = () => {
