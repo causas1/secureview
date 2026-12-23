@@ -5,6 +5,9 @@ import { createClient } from "@/lib/supabase/client";
 
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
+type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
+
+const ANIMAL_LABELS = new Set(["bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"]);
 
 export default function SessionPeer({ sessionId, peerId, userId, role }: Props) {
   const supabase = useMemo(() => createClient(), []);
@@ -13,15 +16,57 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const cameraStream = useRef<MediaStream | null>(null);
   const cameraSender = useRef<RTCRtpSender | null>(null);
+  const dataChannel = useRef<RTCDataChannel | null>(null);
+  const audioContext = useRef<AudioContext | null>(null);
   const seen = useRef(new Set<string>());
   const queuedIce = useRef<RTCIceCandidateInit[]>([]);
   const polling = useRef(false);
   const lastStats = useRef<{ bytes: number; at: number } | null>(null);
+  const detectionCancelled = useRef(false);
+  const previousPersonCount = useRef(0);
+  const alertTimer = useRef<number | null>(null);
   const [status, setStatus] = useState("Aguardando início");
   const [busy, setBusy] = useState(false);
   const [localAspect, setLocalAspect] = useState<number | null>(null);
   const [remoteAspect, setRemoteAspect] = useState<number | null>(null);
   const [metrics, setMetrics] = useState({ fps: 0, bitrate: 0, resolution: "—" });
+  const [aiStatus, setAiStatus] = useState("IA aguardando");
+  const [personCount, setPersonCount] = useState(0);
+  const [animalDetected, setAnimalDetected] = useState(false);
+  const [personAlert, setPersonAlert] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
+
+  const playWarningBeep = useCallback(() => {
+    try {
+      const ctx = audioContext.current;
+      if (!ctx || ctx.state !== "running") return;
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.32);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start();
+      oscillator.stop(ctx.currentTime + 0.34);
+    } catch { /* Audio may be blocked until the viewer interacts with the page. */ }
+  }, []);
+
+  const receiveDetection = useCallback((message: DetectionMessage) => {
+    const count = Math.max(0, Number(message.persons) || 0);
+    const hasAnimal = Array.isArray(message.animals) && message.animals.length > 0;
+    setPersonCount(count);
+    setAnimalDetected(hasAnimal);
+    if (count > 0 && previousPersonCount.current === 0) {
+      setPersonAlert(true);
+      playWarningBeep();
+      if (alertTimer.current) window.clearTimeout(alertTimer.current);
+      alertTimer.current = window.setTimeout(() => setPersonAlert(false), 2000);
+    }
+    previousPersonCount.current = count;
+  }, [playWarningBeep]);
 
   const send = useCallback(async (type: Signal["message_type"], payload: Record<string, unknown> = {}) => {
     const { error } = await supabase.rpc("send_signaling_message", {
@@ -49,10 +94,18 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       const s = pc.connectionState;
       setStatus(s === "connected" ? "Conectado" : s === "failed" ? "Conexão falhou — esta rede pode exigir TURN" : s === "disconnected" ? "Conexão interrompida" : s === "connecting" ? "Conectando…" : s);
     };
+    pc.ondatachannel = (event) => {
+      dataChannel.current = event.channel;
+      event.channel.onmessage = (messageEvent) => {
+        try {
+          const data = JSON.parse(String(messageEvent.data)) as DetectionMessage;
+          if (data.type === "detection") receiveDetection(data);
+        } catch { /* Ignore malformed data-channel messages. */ }
+      };
+    };
     pc.ontrack = (event) => {
       if (remoteVideo.current) {
         remoteVideo.current.srcObject = event.streams[0] ?? new MediaStream([event.track]);
-        // Ask supported browsers for the smallest practical receiver buffer.
         const receiver = pc.getReceivers().find((item) => item.track.id === event.track.id);
         if (receiver && "playoutDelayHint" in receiver) {
           (receiver as RTCRtpReceiver & { playoutDelayHint?: number }).playoutDelayHint = 0;
@@ -60,12 +113,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (receiver && "jitterBufferTarget" in receiver) {
           (receiver as RTCRtpReceiver & { jitterBufferTarget?: number }).jitterBufferTarget = 0;
         }
-        void remoteVideo.current.play().catch(() => undefined);
+        void remoteVideo.current.play().then(() => setAudioEnabled(true)).catch(() => setAudioEnabled(false));
       }
     };
     pcRef.current = pc;
     return pc;
-  }, [send]);
+  }, [receiveDetection, send]);
 
   const applyIce = useCallback(async (pc: RTCPeerConnection) => {
     if (!pc.remoteDescription) return;
@@ -80,11 +133,52 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       if (!parameters.encodings?.length) parameters.encodings = [{}];
       parameters.encodings[0].maxBitrate = 8_000_000;
       parameters.encodings[0].maxFramerate = 120;
-      // Prefer keeping motion smooth; WebRTC may lower resolution under bandwidth pressure.
       parameters.degradationPreference = "maintain-framerate";
       await sender.setParameters(parameters);
-    } catch {
-      // Some mobile browsers expose fewer encoder controls; let WebRTC negotiate safely.
+    } catch { /* Let WebRTC negotiate safely on browsers with fewer controls. */ }
+  }, []);
+
+  const startPersonAnimalDetection = useCallback(async (stream: MediaStream) => {
+    detectionCancelled.current = false;
+    setAiStatus("Carregando modelo de detecção…");
+    try {
+      const tf = await import("@tensorflow/tfjs");
+      try { await tf.setBackend("webgl"); } catch { /* The default backend may still work. */ }
+      await tf.ready();
+      const cocoSsd = await import("@tensorflow-models/coco-ssd");
+      const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+      if (detectionCancelled.current || cameraStream.current !== stream) return;
+      setAiStatus("Detecção de pessoas e animais ativa");
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const detectFrame = async () => {
+        if (detectionCancelled.current || cameraStream.current !== stream) return;
+        const video = localVideo.current;
+        if (video && video.readyState >= 2 && video.videoWidth && video.videoHeight && context) {
+          const width = 320;
+          const height = Math.max(180, Math.round(width * video.videoHeight / video.videoWidth));
+          canvas.width = width;
+          canvas.height = height;
+          context.drawImage(video, 0, 0, width, height);
+          const predictions = await model.detect(canvas, 20, 0.48);
+          const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
+          const animals = [...new Set(predictions
+            .filter((item) => ANIMAL_LABELS.has(item.class) && item.score >= 0.58)
+            .map((item) => item.class))];
+          const channel = dataChannel.current;
+          if (channel?.readyState === "open") {
+            const payload: DetectionMessage = { type: "detection", persons, animals };
+            channel.send(JSON.stringify(payload));
+          }
+        }
+        if (!detectionCancelled.current && cameraStream.current === stream) {
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), 700);
+        }
+      };
+      void detectFrame();
+    } catch (error) {
+      console.error("SecureView detection model:", error);
+      setAiStatus("IA indisponível neste navegador");
     }
   }, []);
 
@@ -94,9 +188,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     try {
       const pc = ensurePeer();
       if (role === "camera") {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera indisponível neste navegador.");
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera e microfone indisponíveis neste navegador.");
+        dataChannel.current = pc.createDataChannel("secureview-detections");
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: {
             facingMode: { ideal: "environment" },
             width: { ideal: 1920, max: 1920 },
@@ -109,28 +204,49 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           localVideo.current.srcObject = stream;
           await localVideo.current.play().catch(() => undefined);
         }
-        const track = stream.getVideoTracks()[0];
-        if (track) {
-          track.contentHint = "motion";
-          cameraSender.current = pc.addTrack(track, stream);
-          await configureHighQuality(cameraSender.current);
-          const actual = track.getSettings();
-          setStatus(`Câmera ativa · ${actual.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"}`);
+        for (const track of stream.getTracks()) {
+          const sender = pc.addTrack(track, stream);
+          if (track.kind === "video") {
+            track.contentHint = "motion";
+            cameraSender.current = sender;
+            await configureHighQuality(sender);
+            const actual = track.getSettings();
+            setStatus(`Câmera ativa · ${actual.frameRate ? Math.round(actual.frameRate) + " FPS" : "taxa automática"}`);
+          }
         }
+        void startPersonAnimalDetection(stream);
         await negotiate(pc);
-        setStatus("Transmissão iniciada; aguardando o visualizador");
+        setStatus("Transmissão de vídeo e áudio iniciada");
       } else {
-        setStatus("Pronto para receber a câmera");
+        const AudioContextClass = window.AudioContext;
+        if (AudioContextClass) {
+          audioContext.current = new AudioContextClass();
+          await audioContext.current.resume().catch(() => undefined);
+        }
+        setStatus("Pronto para receber câmera, áudio e alertas");
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Não foi possível iniciar");
       cameraStream.current?.getTracks().forEach((track) => track.stop());
       cameraStream.current = null;
+      detectionCancelled.current = true;
     } finally {
       setBusy(false);
     }
-  }, [busy, configureHighQuality, ensurePeer, negotiate, role]);
+  }, [busy, configureHighQuality, ensurePeer, negotiate, role, startPersonAnimalDetection]);
 
+  const enableAudio = async () => {
+    const video = remoteVideo.current;
+    if (!video) return;
+    try {
+      video.muted = false;
+      await video.play();
+      if (audioContext.current?.state === "suspended") await audioContext.current.resume();
+      setAudioEnabled(true);
+    } catch {
+      setAudioEnabled(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -149,6 +265,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           const pc = pcRef.current;
           if (!pc) break;
           if (raw.message_type === "hangup") {
+            detectionCancelled.current = true;
             cameraStream.current?.getTracks().forEach((track) => track.stop());
             pc.close();
             pcRef.current = null;
@@ -209,7 +326,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       lastStats.current = { bytes, at: now };
       setMetrics({ fps: Math.round(fps), bitrate, resolution });
     }, 2000);
-    return () => { window.clearInterval(timer); };
+    return () => window.clearInterval(timer);
   }, [role, status]);
 
   const updateLocalAspect = () => {
@@ -223,13 +340,24 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
 
   const stop = async () => {
     try { await send("hangup", {}); } catch { /* expired session */ }
+    detectionCancelled.current = true;
     cameraStream.current?.getTracks().forEach((track) => track.stop());
     cameraStream.current = null;
+    dataChannel.current?.close();
+    dataChannel.current = null;
     pcRef.current?.close();
     pcRef.current = null;
     cameraSender.current = null;
     if (localVideo.current) localVideo.current.srcObject = null;
     if (remoteVideo.current) remoteVideo.current.srcObject = null;
+    if (audioContext.current) { void audioContext.current.close(); audioContext.current = null; }
+    if (alertTimer.current) window.clearTimeout(alertTimer.current);
+    setPersonAlert(false);
+    setPersonCount(0);
+    setAnimalDetected(false);
+    setAudioEnabled(false);
+    setAiStatus("IA aguardando");
+    previousPersonCount.current = 0;
     setLocalAspect(null);
     setRemoteAspect(null);
     setMetrics({ fps: 0, bitrate: 0, resolution: "—" });
@@ -239,14 +367,14 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   };
 
   useEffect(() => () => {
+    detectionCancelled.current = true;
     cameraStream.current?.getTracks().forEach((track) => track.stop());
     pcRef.current?.close();
+    if (audioContext.current) void audioContext.current.close();
+    if (alertTimer.current) window.clearTimeout(alertTimer.current);
   }, []);
 
   const aspect = role === "camera" ? localAspect : remoteAspect;
-  // Keep the preview as wide as its available column. The previous
-  // aspect * 72vh width cap made portrait feeds look like a tiny thumbnail.
-  // "contain" preserves the complete camera field of view without cropping.
   const frameStyle = aspect
     ? { aspectRatio: String(aspect), width: "100%" }
     : { aspectRatio: "16 / 9", width: "100%" };
@@ -254,16 +382,20 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   return (
     <section className="dash-panel session-panel">
       <div className="section-heading session-heading">
-        <div><div className="eyebrow">SECUREVIEW · LIVE</div><h2>{role === "camera" ? "Estação de transmissão" : "Central de visualização"}</h2><p className="muted">Vídeo criptografado em trânsito via WebRTC entre dispositivos autorizados.</p></div>
+        <div><div className="eyebrow">SECUREVIEW · LIVE</div><h2>{role === "camera" ? "Estação de transmissão" : "Central de visualização"}</h2><p className="muted">Vídeo e áudio via WebRTC; análise de pessoas e animais feita localmente no aparelho da câmera.</p></div>
         <span className="status-pill"><i />{status}</span>
       </div>
       <div className="camera-frame session-camera-frame" style={frameStyle}>
         {role === "camera"
-          ? <video ref={localVideo} autoPlay muted playsInline onLoadedMetadata={updateLocalAspect} onResize={updateLocalAspect} aria-label="Prévia da transmissão" />
-          : <video ref={remoteVideo} autoPlay playsInline controls onLoadedMetadata={updateRemoteAspect} onResize={updateRemoteAspect} aria-label="Vídeo remoto" />}
+          ? <video ref={localVideo} autoPlay muted playsInline onLoadedMetadata={updateLocalAspect} onResize={updateLocalAspect} aria-label="Prévia local da câmera" />
+          : <video ref={remoteVideo} autoPlay playsInline controls onLoadedMetadata={updateRemoteAspect} onResize={updateRemoteAspect} aria-label="Vídeo e áudio da câmera" />}
+        {role === "viewer" && personAlert && <div className="sv-person-warning" role="alert"><strong>WARNING</strong><span>PESSOA DETECTADA</span>{personCount > 0 && <small>{personCount} pessoa(s)</small>}</div>}
+        {role === "viewer" && animalDetected && <div className="sv-animal-warning">Animal detectado</div>}
         {!aspect && <div className="camera-frame-empty"><span className="camera-frame-icon">◉</span><strong>{role === "camera" ? "Estação pronta para transmitir" : "Aguardando sinal de vídeo"}</strong><span>A proporção será adaptada à fonte recebida.</span></div>}
         {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
       </div>
+      {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
+      {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
       <div className="session-metrics">
         <div><span>RESOLUÇÃO</span><strong>{metrics.resolution}</strong></div>
         <div><span>FPS</span><strong>{metrics.fps || "—"}</strong></div>
@@ -271,10 +403,11 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         <div><span>TRANSPORTE</span><strong>WebRTC</strong></div>
       </div>
       <div className="camera-actions session-actions">
-        <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera") : (busy ? "Preparando…" : "Conectar")}</button>
+        <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera e microfone") : (busy ? "Preparando…" : "Conectar")}</button>
+        {role === "viewer" && !audioEnabled && <button className="secondary-button" type="button" onClick={() => void enableAudio()}>Ativar áudio</button>}
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      <p className="dash-footer">A captura só começa após autorização do sistema. A transmissão solicita até 120 FPS e prioriza baixa latência; a taxa real depende da câmera, navegador, tela e rede.</p>
+      <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática pode errar e não substitui uma avaliação humana; o modelo reconhece apenas algumas classes comuns de animais. A transmissão solicita até 120 FPS, conforme os limites dos aparelhos e da rede.</p>
     </section>
   );
 }
