@@ -1,10 +1,16 @@
 import Link from "next/link";
 import BrandMark from "@/components/BrandMark";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
 import { signIn, signUp } from "./actions";
 
 type Props = { searchParams: Promise<{ error?: string; check_email?: string }> };
 
 export default async function LoginPage({ searchParams }: Props) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (user) redirect("/dashboard");
+
   const params = await searchParams;
   const errors: Record<string, string> = {
     invalid: "Informe um e-mail válido e uma senha com pelo menos 8 caracteres.",
