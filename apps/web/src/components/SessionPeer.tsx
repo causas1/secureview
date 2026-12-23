@@ -224,8 +224,11 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   }, []);
 
   const aspect = role === "camera" ? localAspect : remoteAspect;
+  // Keep the preview as wide as its available column. The previous
+  // aspect * 72vh width cap made portrait feeds look like a tiny thumbnail.
+  // "contain" preserves the complete camera field of view without cropping.
   const frameStyle = aspect
-    ? { aspectRatio: String(aspect), width: `min(100%, ${aspect * 72}vh)` }
+    ? { aspectRatio: String(aspect), width: "100%" }
     : { aspectRatio: "16 / 9", width: "100%" };
 
   return (
