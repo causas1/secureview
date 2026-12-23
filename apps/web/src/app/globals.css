@@ -166,3 +166,26 @@ body { background: #080f1a; background-image: radial-gradient(ellipse at 15% -10
 .sv-camera-health>span{display:flex;gap:7px;align-items:center;padding:9px 11px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(5,13,23,.48);font-size:9px;color:#8fa5b9}
 .sv-camera-health strong{color:#e5f2f8;font-size:10px}
 @media(max-width:600px){.sv-camera-health{display:grid;grid-template-columns:1fr 1fr}.sv-camera-health>span{justify-content:space-between}}
+
+
+/* Camera-first controls: clear hierarchy for the transmitting device */
+.sv-main-controls{display:flex;align-items:stretch;flex-wrap:wrap;gap:10px;padding:14px;margin-top:16px;border:1px solid var(--sv-border);border-radius:15px;background:rgba(4,11,20,.62)}
+.sv-main-controls button{min-height:46px;padding-inline:16px}
+.sv-main-controls .sv-record-button{min-width:170px;background:#d94b57;color:#fff;box-shadow:0 5px 18px rgba(217,75,87,.16)}
+.sv-main-controls .sv-record-button:hover{background:#eb5c68}
+.sv-main-controls .sv-record-button:disabled{background:#245746;color:#a9f2d8;box-shadow:none;opacity:1}
+.sv-main-controls .sv-stop-button{margin-left:auto;border-color:rgba(217,75,87,.35);color:#ffb4bb}
+.sv-main-controls button:disabled{cursor:not-allowed;opacity:.45}
+.session-heading .status-pill{max-width:100%;white-space:normal;line-height:1.35}
+.session-camera-frame{position:relative;overflow:hidden;min-height:210px}
+.session-camera-frame video{background:#02060c}
+.session-camera-frame .camera-frame-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:20px;text-align:center;pointer-events:none}
+.sv-camera-health{margin-top:13px}
+.sv-ai-status{padding:10px 12px;border-radius:9px;background:rgba(99,230,189,.055);border:1px solid rgba(99,230,189,.13)}
+@media(max-width:600px){
+ .sv-main-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:11px}
+ .sv-main-controls button{width:100%;min-width:0;min-height:44px;padding:8px;font-size:11px}
+ .sv-main-controls .sv-record-button{grid-column:1/-1;min-height:50px;font-size:13px}
+ .sv-main-controls .sv-stop-button{margin-left:0}
+ .session-camera-frame{min-height:190px}
+}
