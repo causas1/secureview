@@ -42,15 +42,24 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       if (!ctx || ctx.state !== "running") return;
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.value = 880;
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.32);
+      // Emergency alert: alternating two-tone pulses for exactly two seconds.
+      const startAt = ctx.currentTime;
+      oscillator.type = "square";
+      oscillator.frequency.setValueAtTime(880, startAt);
+      for (let i = 1; i < 8; i++) {
+        oscillator.frequency.setValueAtTime(i % 2 ? 660 : 880, startAt + i * 0.25);
+      }
+      gain.gain.setValueAtTime(0.0001, startAt);
+      for (let i = 0; i < 20; i++) {
+        const pulseAt = startAt + i * 0.1;
+        gain.gain.setValueAtTime(0.0001, pulseAt);
+        gain.gain.setValueAtTime(0.18, pulseAt + 0.012);
+        gain.gain.setValueAtTime(0.0001, pulseAt + 0.075);
+      }
       oscillator.connect(gain);
       gain.connect(ctx.destination);
-      oscillator.start();
-      oscillator.stop(ctx.currentTime + 0.34);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 2);
     } catch { /* Audio may be blocked until the viewer interacts with the page. */ }
   }, []);
 
@@ -131,9 +140,9 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
-      parameters.encodings[0].maxBitrate = 8_000_000;
-      parameters.encodings[0].maxFramerate = 120;
-      parameters.degradationPreference = "maintain-framerate";
+      parameters.encodings[0].maxBitrate = 4_000_000;
+      parameters.encodings[0].maxFramerate = 30;
+      parameters.degradationPreference = "balanced";
       await sender.setParameters(parameters);
     } catch { /* Let WebRTC negotiate safely on browsers with fewer controls. */ }
   }, []);
@@ -155,12 +164,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (detectionCancelled.current || cameraStream.current !== stream) return;
         const video = localVideo.current;
         if (video && video.readyState >= 2 && video.videoWidth && video.videoHeight && context) {
-          const width = 320;
+          const width = 256;
           const height = Math.max(180, Math.round(width * video.videoHeight / video.videoWidth));
           canvas.width = width;
           canvas.height = height;
           context.drawImage(video, 0, 0, width, height);
-          const predictions = await model.detect(canvas, 20, 0.48);
+          const predictions = await model.detect(canvas, 10, 0.45);
           const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
           const animals = [...new Set(predictions
             .filter((item) => ANIMAL_LABELS.has(item.class) && item.score >= 0.58)
@@ -172,7 +181,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           }
         }
         if (!detectionCancelled.current && cameraStream.current === stream) {
-          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), 700);
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), 450);
         }
       };
       void detectFrame();
@@ -194,9 +203,9 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: 1920, max: 1920 },
-            height: { ideal: 1920, max: 1920 },
-            frameRate: { ideal: 60, max: 120 },
+            width: { ideal: 1280, max: 1920 },
+            height: { ideal: 720, max: 1080 },
+            frameRate: { ideal: 30, max: 30 },
           },
         });
         cameraStream.current = stream;
