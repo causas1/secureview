@@ -48,7 +48,7 @@ export default function CameraPreview() {
   }, []);
 
   const frameStyle = aspect
-    ? { aspectRatio: String(aspect), width: aspect < 1 ? `min(100%, ${aspect * 72}vh)` : "100%" }
+    ? { aspectRatio: String(aspect), width: `min(100%, ${aspect * 72}vh)` }
     : { aspectRatio: "16 / 9", width: "100%" };
 
   return (
