@@ -161,3 +161,8 @@ body { background: #080f1a; background-image: radial-gradient(ellipse at 15% -10
 .sv-camera-confirm span{font-size:11px;color:#a9bdce}
 .sv-camera-confirm>div{display:flex;gap:8px;flex-wrap:wrap}
 .sv-camera-confirm button{min-height:38px;font-size:11px}
+
+.sv-camera-health{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+.sv-camera-health>span{display:flex;gap:7px;align-items:center;padding:9px 11px;border:1px solid var(--sv-border);border-radius:9px;background:rgba(5,13,23,.48);font-size:9px;color:#8fa5b9}
+.sv-camera-health strong{color:#e5f2f8;font-size:10px}
+@media(max-width:600px){.sv-camera-health{display:grid;grid-template-columns:1fr 1fr}.sv-camera-health>span{justify-content:space-between}}
