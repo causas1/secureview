@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BrandMark from "@/components/BrandMark";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { requestCameraAccess } from "./actions";
@@ -23,7 +24,7 @@ export default async function ConnectPage({ searchParams }: Props) {
   const sessionActive = !!pairing && new Date(pairing.session_expires_at).getTime() > Date.now();
 
   return <main className="dashboard-shell">
-    <header className="dash-header"><Link href="/dashboard" className="brand"><span className="brand-mark">S</span> SecureView</Link><Link href="/dashboard" className="text-button">Voltar ao painel</Link></header>
+    <header className="dash-header"><Link href="/dashboard" className="brand"><BrandMark/> SecureView</Link><Link href="/dashboard" className="text-button">Voltar ao painel</Link></header>
     <section className="dash-welcome"><div><div className="eyebrow">APARELHO VISUALIZADOR</div><h1>Conectar a uma câmera</h1><p className="muted">Digite o código exibido no aparelho transmissor.</p></div></section>
     {!query.request ? <><ReconnectEntry/><section className="dash-panel" style={{ maxWidth: 520 }}>
       <h2>Inserir código</h2><form action={requestCameraAccess} className="auth-form"><label htmlFor="code">Código de quatro dígitos</label><input id="code" name="code" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} required placeholder="0000"/><button className="primary-button">Solicitar acesso</button></form>
