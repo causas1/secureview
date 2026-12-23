@@ -290,7 +290,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         cameraStream.current = stream;
         if (localVideo.current) {
           localVideo.current.srcObject = stream;
-          await localVideo.current.play();
+          await localVideo.current.play().catch(() => setStatus("Câmera autorizada; aguardando reprodução da prévia."));
         }
         if (!dataChannel.current || dataChannel.current.readyState === "closed") {
           const channel = pc.createDataChannel("secureview-detections");
@@ -341,10 +341,11 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Não foi possível iniciar a câmera.";
-      setStatus(reason.includes("NotAllowedError") || reason.toLowerCase().includes("permission")
+      const errorName = error instanceof DOMException ? error.name : "";
+      setStatus(errorName === "NotAllowedError" || reason.toLowerCase().includes("permission")
         ? "Permissão negada. Autorize a câmera nas configurações do navegador e tente novamente."
-        : reason.includes("NotFoundError") ? "Nenhuma câmera disponível neste aparelho."
-        : reason.includes("NotReadableError") ? "A câmera está sendo usada por outro aplicativo. Feche-o e tente novamente."
+        : errorName === "NotFoundError" ? "Nenhuma câmera disponível neste aparelho."
+        : errorName === "NotReadableError" ? "A câmera está sendo usada por outro aplicativo. Feche-o e tente novamente."
         : reason);
       cameraStream.current?.getTracks().forEach((track) => track.stop());
       cameraStream.current = null;
