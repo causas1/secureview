@@ -37,6 +37,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         {!devices?.length ? <div className="empty-state"><div className="empty-icon">⌁</div><strong>Nenhum dispositivo ainda</strong><p className="muted">Cadastre primeiro o aparelho que será usado como câmera.</p></div> :
           <div className="device-list">{devices.map((device) => <div className="device-row" key={device.id}><div className="device-icon">▣</div><div className="device-info"><strong>{device.label}</strong><small>{device.user_agent_family === "camera" ? "Dispositivo de câmera" : "Dispositivo visualizador"} · Navegador</small></div><span className="offline-pill">Não conectado</span></div>)}</div>}
       </div>
+      {cameras?.length ? <section className="dash-panel" style={{ marginTop: 20 }}><h2>Controles das câmeras</h2><div className="device-list">{cameras.map((camera) => <div className="device-row" key={camera.id}><div className="device-info"><strong>{camera.name}</strong><small>Prévia local e solicitações de acesso</small></div><Link className="inline-link" href={`/camera/${camera.id}`}>Abrir câmera</Link></div>)}</div></section> : null}
       <aside className="dash-panel setup-panel">
         <div className="eyebrow">NOVO DISPOSITIVO</div><h2>Adicionar aparelho</h2><p className="muted">Dê um nome para identificar o celular. O cadastro não ativa a câmera nem inicia transmissão.</p>
         <form action={registerDevice} className="auth-form">
