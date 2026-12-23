@@ -5,14 +5,12 @@ import { createClient } from "@/lib/supabase/client";
 
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer"; requestId?: string };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
-type DetectionMessage = { type: "detection"; persons: number; animals?: string[] };
+type DetectionMessage = { type: "detection"; persons: number };
 type RemoteCommand = { type: "command"; action: "switch-camera" };
 type PeerMessage = DetectionMessage | CameraTelemetry | RemoteCommand;
 type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
 type AlertCategory = "motion" | "connection" | "system";
 type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info"; category: AlertCategory };
-
-const ANIMAL_LABELS = new Set(["bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"]);
 
 export default function SessionPeer({ sessionId, peerId, userId, role, requestId }: Props) {
   const supabase = useMemo(() => createClient(), []);
@@ -29,7 +27,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
   const lastStats = useRef<{ bytes: number; at: number } | null>(null);
   const detectionCancelled = useRef(false);
   const previousPersonCount = useRef(0);
-  const previousAnimalDetected = useRef(false);
   const alertTimer = useRef<number | null>(null);
   const reconnectTimer = useRef<number | null>(null);
   const reconnectAttempts = useRef(0);
@@ -48,7 +45,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
   const [metrics, setMetrics] = useState({ fps: 0, bitrate: 0, resolution: "—" });
   const [aiStatus, setAiStatus] = useState("IA aguardando");
   const [personCount, setPersonCount] = useState(0);
-  const [animalDetected, setAnimalDetected] = useState(false);
   const [personAlert, setPersonAlert] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -106,11 +102,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
 
   const receiveDetection = useCallback((message: DetectionMessage) => {
     const count = Math.max(0, Number(message.persons) || 0);
-    const hasAnimal = Array.isArray(message.animals) && message.animals.length > 0;
     setPersonCount(count);
-    setAnimalDetected(hasAnimal);
-    if (hasAnimal && !previousAnimalDetected.current) addAlert("Animal detectado", message.animals.join(", "), "info");
-    previousAnimalDetected.current = hasAnimal;
     if (count > 0 && previousPersonCount.current === 0) {
       addAlert("Pessoa detectada", `${count} pessoa(s) identificada(s) pelo detector local.`, "warning");
       setPersonAlert(true);
@@ -416,8 +408,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
             pcRef.current = null;
             if (localVideo.current) localVideo.current.srcObject = null;
             setPersonCount(0);
-            setAnimalDetected(false);
-            setPersonAlert(false);
+                    setPersonAlert(false);
             setAiStatus("IA aguardando");
             setStatus("O outro aparelho encerrou a sessão");
           } else if (raw.message_type === "offer") {
@@ -593,7 +584,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role, requestId
           ? <video ref={localVideo} autoPlay muted playsInline onLoadedMetadata={updateLocalAspect} onResize={updateLocalAspect} aria-label="Prévia local da câmera" />
           : <video ref={remoteVideo} autoPlay playsInline controls onLoadedMetadata={updateRemoteAspect} onResize={updateRemoteAspect} aria-label="Vídeo e áudio da câmera" />}
         {role === "viewer" && personAlert && <div className="sv-person-warning" role="alert"><strong>WARNING</strong><span>PESSOA DETECTADA</span>{personCount > 0 && <small>{personCount} pessoa(s)</small>}</div>}
-        {role === "viewer" && animalDetected && <div className="sv-animal-warning">Animal detectado</div>}
         {!aspect && <div className="camera-frame-empty"><span className="camera-frame-icon">◉</span><strong>{role === "camera" ? "Estação pronta para transmitir" : "Aguardando sinal de vídeo"}</strong><span>A proporção será adaptada à fonte recebida.</span></div>}
         {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
       </div>
