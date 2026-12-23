@@ -15,7 +15,7 @@ export async function createPairingSession(formData: FormData) {
   const { data: sessionId, error: sessionError } = await supabase.rpc("create_camera_session", { p_camera_id: cameraId });
   if (sessionError || !sessionId) redirect(`/camera/${cameraId}?error=session`);
 
-  const code = String(randomInt(100000, 1000000));
+  const code = String(randomInt(1000, 10000));
   const codeHash = createHash("sha256").update(code).digest("hex");
   const { error: codeError } = await supabase.rpc("create_pairing_code", {
     p_session_id: sessionId,
