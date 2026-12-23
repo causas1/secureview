@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BrandMark from "@/components/BrandMark";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createPairingSession } from "../actions";
@@ -29,7 +30,7 @@ export default async function CameraPage({ params, searchParams }: Props) {
   }
 
   return <main className="dashboard-shell">
-    <header className="dash-header"><Link href="/dashboard" className="brand"><span className="brand-mark">S</span> SecureView</Link><Link href="/dashboard" className="text-button">Voltar ao painel</Link></header>
+    <header className="dash-header"><Link href="/dashboard" className="brand"><BrandMark/> SecureView</Link><Link href="/dashboard" className="text-button">Voltar ao painel</Link></header>
     <section className="dash-welcome"><div><div className="eyebrow">DISPOSITIVO TRANSMISSOR</div><h1>{camera.name}</h1><p className="muted">Gerencie a câmera e aprove cada aparelho que solicitar acesso.</p></div><span className="status-pill"><i/> Controle do proprietário</span></section>
     {query.error && <div className="notice error">Não foi possível concluir esta etapa. Confira a sessão e tente novamente.</div>}
     {query.reviewed && <div className="notice success">Solicitação analisada.</div>}
