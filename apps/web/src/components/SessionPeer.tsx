@@ -3,19 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Props = {
-  sessionId: string;
-  peerId: string;
-  userId: string;
-  role: "camera" | "viewer";
-};
-
-type Signal = {
-  id: string;
-  sender_id: string;
-  message_type: "offer" | "answer" | "ice" | "hangup";
-  payload: Record<string, unknown>;
-};
+type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
+type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 
 export default function SessionPeer({ sessionId, peerId, userId, role }: Props) {
   const supabase = useMemo(() => createClient(), []);
@@ -28,13 +17,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const polling = useRef(false);
   const [status, setStatus] = useState("Aguardando início");
   const [busy, setBusy] = useState(false);
+  const [localAspect, setLocalAspect] = useState<number | null>(null);
+  const [remoteAspect, setRemoteAspect] = useState<number | null>(null);
 
   const send = useCallback(async (type: Signal["message_type"], payload: Record<string, unknown> = {}) => {
     const { error } = await supabase.rpc("send_signaling_message", {
-      p_session_id: sessionId,
-      p_recipient_id: peerId,
-      p_message_type: type,
-      p_payload: payload,
+      p_session_id: sessionId, p_recipient_id: peerId, p_message_type: type, p_payload: payload,
     });
     if (error) throw error;
   }, [peerId, sessionId, supabase]);
@@ -78,10 +66,13 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera indisponível neste navegador.");
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: { ideal: "environment" } },
         });
         streamRef.current = stream;
-        if (localVideo.current) localVideo.current.srcObject = stream;
+        if (localVideo.current) {
+          localVideo.current.srcObject = stream;
+          await localVideo.current.play().catch(() => undefined);
+        }
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -105,13 +96,10 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       if (!alive || polling.current || !pcRef.current) return;
       polling.current = true;
       try {
-        const { data, error } = await supabase
-          .from("signaling_messages")
+        const { data, error } = await supabase.from("signaling_messages")
           .select("id,sender_id,message_type,payload")
-          .eq("session_id", sessionId)
-          .eq("recipient_id", userId)
-          .order("created_at", { ascending: true })
-          .limit(40);
+          .eq("session_id", sessionId).eq("recipient_id", userId)
+          .order("created_at", { ascending: true }).limit(40);
         if (error) throw error;
         for (const raw of (data ?? []) as Signal[]) {
           if (!alive || seen.current.has(raw.id)) continue;
@@ -140,9 +128,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
             if (candidate) {
               if (pc.remoteDescription) {
                 try { await pc.addIceCandidate(candidate); } catch { /* Ignore invalid/stale ICE. */ }
-              } else {
-                queuedIce.current.push(candidate);
-              }
+              } else queuedIce.current.push(candidate);
             }
           }
         }
@@ -157,6 +143,15 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     return () => { alive = false; window.clearInterval(timer); };
   }, [applyIce, role, send, sessionId, supabase, userId]);
 
+  const updateLocalAspect = () => {
+    const video = localVideo.current;
+    if (video?.videoWidth && video.videoHeight) setLocalAspect(video.videoWidth / video.videoHeight);
+  };
+  const updateRemoteAspect = () => {
+    const video = remoteVideo.current;
+    if (video?.videoWidth && video.videoHeight) setRemoteAspect(video.videoWidth / video.videoHeight);
+  };
+
   const stop = async () => {
     try { await send("hangup", {}); } catch { /* Session may already have expired. */ }
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -165,6 +160,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     pcRef.current = null;
     if (localVideo.current) localVideo.current.srcObject = null;
     if (remoteVideo.current) remoteVideo.current.srcObject = null;
+    setLocalAspect(null);
+    setRemoteAspect(null);
     queuedIce.current = [];
     seen.current.clear();
     setStatus("Sessão encerrada");
@@ -175,20 +172,29 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     pcRef.current?.close();
   }, []);
 
+  const aspect = role === "camera" ? localAspect : remoteAspect;
+  const frameStyle = aspect
+    ? { aspectRatio: String(aspect), width: aspect < 1 ? `min(100%, ${aspect * 72}vh)` : "100%" }
+    : { aspectRatio: "16 / 9", width: "100%" };
+
   return (
-    <section className="dash-panel" style={{ marginTop: 20 }}>
+    <section className="dash-panel session-panel">
       <div className="section-heading">
         <div><h2>{role === "camera" ? "Transmissão ao vivo" : "Visualização remota"}</h2><p className="muted">Conexão WebRTC entre aparelhos pareados e aprovados.</p></div>
         <span className="status-pill"><i />{status}</span>
       </div>
-      {role === "camera"
-        ? <video ref={localVideo} autoPlay muted playsInline style={{ width: "100%", maxHeight: 360, background: "#080d16", borderRadius: 14, objectFit: "contain" }} />
-        : <video ref={remoteVideo} autoPlay playsInline controls style={{ width: "100%", maxHeight: 480, background: "#080d16", borderRadius: 14, objectFit: "contain" }} />}
-      <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+      <div className="camera-frame session-camera-frame" style={frameStyle}>
+        {role === "camera"
+          ? <video ref={localVideo} autoPlay muted playsInline onLoadedMetadata={updateLocalAspect} onResize={updateLocalAspect} aria-label="Prévia da câmera transmissora" />
+          : <video ref={remoteVideo} autoPlay playsInline controls onLoadedMetadata={updateRemoteAspect} onResize={updateRemoteAspect} aria-label="Vídeo da câmera remota" />}
+        {!aspect && <div className="camera-frame-empty"><span className="camera-frame-icon">◉</span><strong>{role === "camera" ? "Transmissão aguardando início" : "Aguardando vídeo da câmera"}</strong><span>O enquadramento será ajustado automaticamente.</span></div>}
+        {aspect && <span className="camera-format-tag">{aspect < 1 ? "RETRATO" : aspect > 1.08 ? "PAISAGEM" : "QUADRADO"} · {Math.round(aspect * 100) / 100}</span>}
+      </div>
+      <div className="camera-actions">
         <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!streamRef.current)}>{role === "camera" ? (busy ? "Ativando câmera…" : "Iniciar transmissão") : (busy ? "Preparando…" : "Conectar à câmera")}</button>
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      <p className="dash-footer">A câmera só é ativada após o toque e a permissão do navegador. STUN está configurado; algumas redes exigirão um servidor TURN para atravessar NAT/firewalls.</p>
+      <p className="dash-footer">A câmera só é ativada após o toque e a permissão do navegador. O formato é detectado pelo vídeo real, sem rotação forçada; algumas redes exigirão TURN.</p>
     </section>
   );
 }
