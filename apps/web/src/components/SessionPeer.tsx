@@ -147,6 +147,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           reconnectAttempts.current += 1;
           try { pc.restartIce(); await negotiate(pc); } catch { setStatus("Tentando recuperar a conexão…"); }
           reconnectTimer.current = window.setTimeout(() => {
+            reconnectTimer.current = null;
             if (pc.connectionState !== "connected") void retryIce();
           }, 6000);
         };
