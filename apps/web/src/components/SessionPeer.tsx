@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
-type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
+type DetectionMessage = { type: "detection"; persons: number };
 type RemoteCommand = { type: "command"; action: "switch-camera" };
 type PeerMessage = DetectionMessage | CameraTelemetry | RemoteCommand;
 type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
@@ -583,7 +583,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
       {role === "camera" && <div className="sv-camera-health"><span>REDE <strong>{cameraInfo?.online ? "Online" : "Sem conexão"}</strong></span><span>BATERIA <strong>{cameraInfo?.battery == null ? "Não disponível" : String(cameraInfo.battery) + "%"}</strong></span><span>CARREGAMENTO <strong>{cameraInfo?.charging == null ? "Desconhecido" : cameraInfo.charging ? "Sim" : "Não"}</strong></span></div>}
       {role === "camera" && pendingCameraSwitch && <div className="sv-camera-confirm"><strong>Solicitação do visualizador</strong><span>Deseja alternar entre a câmera frontal e traseira?</span><div><button type="button" className="primary-button" onClick={() => void confirmCameraSwitch()}>Confirmar troca</button><button type="button" className="secondary-button" onClick={() => setPendingCameraSwitch(false)}>Recusar</button></div></div>}
-      {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
+      {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span></div>}
       {role === "viewer" && <div className="sv-live-toolbar" aria-label="Ferramentas do visualizador">
         <button type="button" className="secondary-button" onClick={captureSnapshot}>Capturar imagem</button>
         <button type="button" className="secondary-button" onClick={() => sendViewerCommand("switch-camera")}>Alternar câmera</button>
@@ -623,7 +623,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           <button className="secondary-button sv-stop-button" type="button" onClick={stop}>Encerrar sessão</button>
         </>}
       </div>
-      <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática pode errar e não substitui uma avaliação humana; o modelo reconhece apenas algumas classes comuns de animais. A transmissão solicita até 30 FPS para priorizar estabilidade; a taxa real depende dos aparelhos e da rede.</p>
+      <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. A detecção automática de pessoas pode errar e não substitui uma avaliação humana. A transmissão solicita até 30 FPS para priorizar estabilidade; a taxa real depende dos aparelhos e da rede.</p>
     </section>
   );
 }
