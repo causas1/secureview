@@ -12,8 +12,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const remoteVideo = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const cameraStream = useRef<MediaStream | null>(null);
-  const displayStream = useRef<MediaStream | null>(null);
-  const displaySender = useRef<RTCRtpSender | null>(null);
   const cameraSender = useRef<RTCRtpSender | null>(null);
   const seen = useRef(new Set<string>());
   const queuedIce = useRef<RTCIceCandidateInit[]>([]);
@@ -23,8 +21,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const [busy, setBusy] = useState(false);
   const [localAspect, setLocalAspect] = useState<number | null>(null);
   const [remoteAspect, setRemoteAspect] = useState<number | null>(null);
-  const [sharing, setSharing] = useState(false);
-  const [screenSupported, setScreenSupported] = useState(false);
   const [metrics, setMetrics] = useState({ fps: 0, bitrate: 0, resolution: "—" });
 
   const send = useCallback(async (type: Signal["message_type"], payload: Record<string, unknown> = {}) => {
@@ -74,9 +70,9 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     try {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
-      parameters.encodings[0].maxBitrate = 12_000_000;
-      parameters.encodings[0].maxFramerate = 60;
-      parameters.degradationPreference = "maintain-resolution";
+      parameters.encodings[0].maxBitrate = 3_000_000;
+      parameters.encodings[0].maxFramerate = 30;
+      parameters.degradationPreference = "balanced";
       await sender.setParameters(parameters);
     } catch {
       // Some mobile browsers expose fewer encoder controls; let WebRTC negotiate safely.
@@ -92,7 +88,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Câmera indisponível neste navegador.");
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 60, max: 60 } },
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1080, max: 1920 }, height: { ideal: 1920, max: 1920 }, frameRate: { ideal: 30, max: 30 } },
         });
         cameraStream.current = stream;
         if (localVideo.current) {
@@ -104,7 +100,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         await negotiate(pc);
         setStatus("Transmissão iniciada; aguardando o visualizador");
       } else {
-        setStatus("Pronto para receber a câmera ou compartilhar sua tela");
+        setStatus("Pronto para receber a câmera");
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Não foi possível iniciar");
@@ -115,62 +111,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     }
   }, [busy, configureHighQuality, ensurePeer, negotiate, role]);
 
-  const startScreenShare = useCallback(async () => {
-    if (!navigator.mediaDevices?.getDisplayMedia || !pcRef.current || busy || sharing) return;
-    setBusy(true);
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60, max: 60 } },
-        audio: false,
-      });
-      const track = stream.getVideoTracks()[0];
-      if (!track) throw new Error("O navegador não disponibilizou a faixa de tela.");
-      displayStream.current = stream;
-      track.contentHint = "detail";
-      if (role === "camera" && cameraSender.current) {
-        await cameraSender.current.replaceTrack(track);
-        displaySender.current = cameraSender.current;
-      } else {
-        displaySender.current = pcRef.current.addTrack(track, stream);
-        await configureHighQuality(displaySender.current);
-        await negotiate(pcRef.current);
-      }
-      if (localVideo.current) {
-        localVideo.current.srcObject = stream;
-        await localVideo.current.play().catch(() => undefined);
-      }
-      setSharing(true);
-      setStatus("Compartilhamento de tela ativo");
-      track.addEventListener("ended", () => {
-        void (async () => {
-          if (role === "camera" && cameraSender.current && cameraStream.current?.getVideoTracks()[0]) {
-            await cameraSender.current.replaceTrack(cameraStream.current.getVideoTracks()[0]).catch(() => undefined);
-            if (localVideo.current) localVideo.current.srcObject = cameraStream.current;
-          } else if (role === "viewer" && displaySender.current && pcRef.current) {
-            pcRef.current.removeTrack(displaySender.current);
-            await negotiate(pcRef.current).catch(() => undefined);
-          }
-          displayStream.current = null;
-          displaySender.current = null;
-          setSharing(false);
-          setStatus("Compartilhamento encerrado");
-        })();
-      }, { once: true });
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Compartilhamento cancelado ou indisponível");
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, configureHighQuality, negotiate, role, sharing]);
-
-  const stopScreenShare = useCallback(() => {
-    // The track's "ended" handler performs the correct restore/renegotiation once.
-    displayStream.current?.getTracks().forEach((track) => track.stop());
-  }, []);
-
-  useEffect(() => {
-    setScreenSupported(typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia);
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -190,7 +130,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           if (!pc) break;
           if (raw.message_type === "hangup") {
             cameraStream.current?.getTracks().forEach((track) => track.stop());
-            displayStream.current?.getTracks().forEach((track) => track.stop());
             pc.close();
             pcRef.current = null;
             setStatus("O outro aparelho encerrou a sessão");
@@ -235,25 +174,23 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       let fps = 0;
       let resolution = "—";
       stats.forEach((report) => {
-        if (report.type === "outbound-rtp" && report.kind === "video" && !report.isRemote) {
-          bytes = Number(report.bytesSent ?? 0);
-          fps = Number(report.framesPerSecond ?? 0);
-          if (report.frameWidth && report.frameHeight) resolution = report.frameWidth + "×" + report.frameHeight;
-        }
-        if (report.type === "inbound-rtp" && report.kind === "video" && !report.isRemote) {
-          bytes = Number(report.bytesReceived ?? 0);
+        const expectedType = role === "camera" ? "outbound-rtp" : "inbound-rtp";
+        if (report.type === expectedType && report.kind === "video" && !report.isRemote) {
+          bytes = Number(role === "camera" ? report.bytesSent ?? 0 : report.bytesReceived ?? 0);
           fps = Number(report.framesPerSecond ?? 0);
           if (report.frameWidth && report.frameHeight) resolution = report.frameWidth + "×" + report.frameHeight;
         }
       });
       const now = Date.now();
       const previous = lastStats.current;
-      const bitrate = previous && now > previous.at ? Math.max(0, Math.round(((bytes - previous.bytes) * 8) / (now - previous.at) * 1000 / 1000)) : 0;
+      const bitrate = previous && now > previous.at && bytes >= previous.bytes
+        ? Math.max(0, Math.round((((bytes - previous.bytes) * 8) / (now - previous.at) / 1000) * 100) / 100)
+        : 0;
       lastStats.current = { bytes, at: now };
       setMetrics({ fps: Math.round(fps), bitrate, resolution });
     }, 2000);
     return () => { window.clearInterval(timer); };
-  }, [status]);
+  }, [role, status]);
 
   const updateLocalAspect = () => {
     const video = localVideo.current;
@@ -267,9 +204,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const stop = async () => {
     try { await send("hangup", {}); } catch { /* expired session */ }
     cameraStream.current?.getTracks().forEach((track) => track.stop());
-    displayStream.current?.getTracks().forEach((track) => track.stop());
     cameraStream.current = null;
-    displayStream.current = null;
     pcRef.current?.close();
     pcRef.current = null;
     cameraSender.current = null;
@@ -278,7 +213,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     if (remoteVideo.current) remoteVideo.current.srcObject = null;
     setLocalAspect(null);
     setRemoteAspect(null);
-    setSharing(false);
     setMetrics({ fps: 0, bitrate: 0, resolution: "—" });
     queuedIce.current = [];
     seen.current.clear();
@@ -287,7 +221,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
 
   useEffect(() => () => {
     cameraStream.current?.getTracks().forEach((track) => track.stop());
-    displayStream.current?.getTracks().forEach((track) => track.stop());
     pcRef.current?.close();
   }, []);
 
@@ -317,11 +250,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       </div>
       <div className="camera-actions session-actions">
         <button className="primary-button" type="button" onClick={start} disabled={busy || status === "Conectado" || (role === "camera" && !!cameraStream.current)}>{role === "camera" ? (busy ? "Ativando…" : "Iniciar câmera") : (busy ? "Preparando…" : "Conectar")}</button>
-        <button className="secondary-button" type="button" onClick={startScreenShare} disabled={busy || sharing || !screenSupported || !pcRef.current}>▣ Compartilhar tela</button>
-        {sharing && <button className="secondary-button" type="button" onClick={stopScreenShare}>Parar compartilhamento</button>}
         <button className="secondary-button" type="button" onClick={stop}>Encerrar sessão</button>
       </div>
-      {!screenSupported && <p className="notice">Este navegador não oferece captura de tela nesta página. Tente um navegador compatível ou use o aplicativo nativo quando disponível.</p>}
       <p className="dash-footer">A captura só começa após autorização do sistema. A qualidade e a taxa de quadros são negociadas conforme o aparelho, navegador e rede; 60 FPS é uma meta, não uma garantia.</p>
     </section>
   );
