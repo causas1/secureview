@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 type Props = {
@@ -18,7 +18,7 @@ type Signal = {
 };
 
 export default function SessionPeer({ sessionId, peerId, userId, role }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const localVideo = useRef<HTMLVideoElement>(null);
   const remoteVideo = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
