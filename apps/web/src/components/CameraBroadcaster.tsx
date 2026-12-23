@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Signal = { id: string; sender_id: string; message_type: "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type Peer = { pc: RTCPeerConnection; channel: RTCDataChannel; queuedIce: RTCIceCandidateInit[] };
+type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
 
 export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sessionId: string; peerIds: string[]; userId: string }) {
   const supabase = useMemo(() => createClient(), []);
@@ -13,6 +14,9 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
   const peers = useRef(new Map<string, Peer>());
   const seen = useRef(new Set<string>());
   const pollBusy = useRef(false);
+  const detectionCancelled = useRef(false);
+  const [aiStatus, setAiStatus] = useState("Sensor de pessoas aguardando");
+  const [personCount, setPersonCount] = useState(0);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Pronto para transmitir");
@@ -71,6 +75,54 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     await signal(viewerId, "offer", { sdp: offer });
   }, [signal]);
 
+  const startPersonDetection = useCallback(async (stream: MediaStream) => {
+    detectionCancelled.current = false;
+    setAiStatus("Carregando sensor de pessoas…");
+    try {
+      const tf = await import("@tensorflow/tfjs");
+      try { await tf.setBackend("webgl"); } catch { /* Use available backend. */ }
+      await tf.ready();
+      const cocoSsd = await import("@tensorflow-models/coco-ssd");
+      const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+      if (detectionCancelled.current || streamRef.current !== stream) return;
+      setAiStatus("Sensor de pessoas ativo · análise local");
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const detectFrame = async () => {
+        if (detectionCancelled.current || streamRef.current !== stream) return;
+        if (document.hidden) {
+          window.setTimeout(() => void detectFrame(), 1800);
+          return;
+        }
+        const source = video.current;
+        if (source && source.readyState >= 2 && source.videoWidth && source.videoHeight && context) {
+          const width = 192;
+          const height = Math.max(144, Math.round(width * source.videoHeight / source.videoWidth));
+          canvas.width = width;
+          canvas.height = height;
+          context.drawImage(source, 0, 0, width, height);
+          const predictions = await model.detect(canvas, 5, 0.5);
+          const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
+          setPersonCount(persons);
+          const payload: DetectionMessage = { type: "detection", persons, animals: [] };
+          const encoded = JSON.stringify(payload);
+          for (const peer of peers.current.values()) {
+            if (peer.channel.readyState === "open" && peer.channel.bufferedAmount < 64_000) {
+              try { peer.channel.send(encoded); } catch { /* Skip a temporarily unavailable viewer. */ }
+            }
+          }
+        }
+        if (!detectionCancelled.current && streamRef.current === stream) {
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Sensor indisponível; vídeo continua ativo")), document.hidden ? 1800 : 900);
+        }
+      };
+      void detectFrame();
+    } catch (error) {
+      console.error("SecureView person detector:", error);
+      setAiStatus("Sensor de pessoas indisponível neste navegador");
+    }
+  }, []);
+
   const start = useCallback(async () => {
     if (busy || active) return;
     setBusy(true);
@@ -105,7 +157,7 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
       const name = error instanceof DOMException ? error.name : "";
       setStatus(name === "NotAllowedError" ? "Permita o acesso à câmera e ao microfone." : name === "NotFoundError" ? "Nenhuma câmera disponível." : "Não foi possível iniciar a câmera.");
     } finally { setBusy(false); }
-  }, [active, addViewer, busy, facing, peerIds]);
+  }, [active, addViewer, busy, facing, peerIds, startPersonDetection]);
 
   useEffect(() => {
     if (!active || !streamRef.current) return;
@@ -198,13 +250,13 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     <div className="section-heading session-heading"><div><div className="eyebrow">SECUREVIEW · LIVE</div><h2>Transmissão para até 2 visualizadores</h2><p className="muted">Uma captura de câmera, duas conexões WebRTC independentes. Perfil de estabilidade: 720p, até 30 FPS.</p></div><span className="status-pill"><i />{status}</span></div>
     <div className="camera-frame session-camera-frame" style={{ width: "100%", aspectRatio: "16 / 9" }}><video ref={video} autoPlay muted playsInline aria-label="Prévia da câmera" />{!active && <div className="camera-frame-empty"><strong>Câmera pronta</strong><span>Inicie a transmissão após aprovar os visualizadores.</span></div>}</div>
     <div className="session-metrics"><div><span>VISUALIZADORES</span><strong>{connected}/2</strong></div><div><span>FPS SOLICITADO</span><strong>{fps || "até 30"}</strong></div><div><span>RESOLUÇÃO</span><strong>{resolution}</strong></div><div><span>BITRATE MÁX.</span><strong>1,5 Mbps por aparelho</strong></div></div>
-    {switchRequested && <div className="sv-camera-confirm"><strong>O visualizador pediu para trocar a câmera.</strong><span>Confirme no aparelho transmissor.</span><div><button className="primary-button" onClick={() => void switchCamera()}>Confirmar troca</button><button className="secondary-button" onClick={() => setSwitchRequested(false)}>Recusar</button></div></div>}
+    <div className="sv-alert-summary"><span>{aiStatus}</span><strong>{personCount > 0 ? `${personCount} pessoa(s) detectada(s)` : "Nenhuma pessoa detectada"}</strong></div>\n    {switchRequested && <div className="sv-camera-confirm"><strong>O visualizador pediu para trocar a câmera.</strong><span>Confirme no aparelho transmissor.</span><div><button className="primary-button" onClick={() => void switchCamera()}>Confirmar troca</button><button className="secondary-button" onClick={() => setSwitchRequested(false)}>Recusar</button></div></div>}
     <div className="camera-actions session-actions sv-main-controls">
       <button className="primary-button sv-record-button" type="button" onClick={() => void start()} disabled={busy || active}>{busy ? "Ligando câmera…" : active ? "Câmera ligada" : "Ligar câmera"}</button>
       <button className="secondary-button" type="button" disabled={!active || !streamRef.current?.getAudioTracks().length} onClick={() => { const track = streamRef.current?.getAudioTracks()[0]; if (track) { track.enabled = !track.enabled; setMicOn(track.enabled); } }}>{micOn ? "Silenciar microfone" : "Ativar microfone"}</button>
       <button className="secondary-button" type="button" disabled={!active} onClick={() => void switchCamera()}>Trocar câmera</button>
       <button className="secondary-button sv-stop-button" type="button" disabled={!active} onClick={() => void stop()}>Encerrar transmissão</button>
     </div>
-    <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. Para preservar a fluidez, a IA visual fica desativada durante esta transmissão múltipla.</p>
+    <p className="dash-footer">A câmera e o microfone só são ativados após autorização do sistema. O sensor reconhece pessoas no próprio celular e envia apenas a contagem aos visualizadores. Para priorizar a fluidez com duas conexões, a análise é reduzida para cerca de uma vez por segundo.</p>
   </section>;
 }
