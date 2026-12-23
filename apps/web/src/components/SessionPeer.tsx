@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
+type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer"; requestId?: string };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type DetectionMessage = { type: "detection"; persons: number };
 type RemoteCommand = { type: "command"; action: "switch-camera" };
@@ -13,7 +13,7 @@ type AlertEntry = { id: string; at: number; title: string; detail: string; level
 
 const ANIMAL_LABELS = new Set(["bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"]);
 
-export default function SessionPeer({ sessionId, peerId, userId, role }: Props) {
+export default function SessionPeer({ sessionId, peerId, userId, role, requestId }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const localVideo = useRef<HTMLVideoElement>(null);
   const remoteVideo = useRef<HTMLVideoElement>(null);
@@ -56,6 +56,11 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     const entry: AlertEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), title, detail, level };
     setAlertHistory((current) => [entry, ...current].slice(0, 30));
   }, []);
+
+  useEffect(() => {
+    if (role !== "viewer" || !requestId) return;
+    try { window.localStorage.setItem("secureview-last-approved-request-v1", requestId); } catch { /* Optional persistence. */ }
+  }, [requestId, role]);
 
   useEffect(() => {
     if (role !== "viewer") return;
@@ -263,6 +268,15 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     setBusy(true);
     try {
       const pc = ensurePeer();
+      if (role === "viewer") {
+        // Mark old signaling messages as seen so a stale offer cannot block re-entry.
+        polling.current = true;
+        try {
+          const { data: oldMessages } = await supabase.from("signaling_messages").select("id").eq("session_id", sessionId).eq("recipient_id", userId);
+          for (const message of oldMessages ?? []) seen.current.add(message.id);
+          await send("hangup", { reason: "viewer-reconnect" });
+        } finally { polling.current = false; }
+      }
       if (role === "camera") {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Este navegador não disponibiliza acesso à câmera. Abra o SecureView em HTTPS no Chrome ou Safari.");
         // A câmera é essencial; o microfone é opcional e nunca deve impedir o vídeo.
@@ -358,7 +372,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     } finally {
       setBusy(false);
     }
-  }, [busy, configureHighQuality, ensurePeer, negotiate, role, startPersonAnimalDetection]);
+  }, [busy, configureHighQuality, ensurePeer, negotiate, role, send, sessionId, startPersonAnimalDetection, supabase, userId]);
 
   const enableAudio = async () => {
     const video = remoteVideo.current;
