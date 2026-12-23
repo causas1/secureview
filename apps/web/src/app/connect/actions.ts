@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export async function requestCameraAccess(formData: FormData) {
   const code = String(formData.get("code") ?? "").trim();
-  if (!/^\d{6}$/.test(code)) redirect("/connect?error=code");
+  if (!/^\d{4}$/.test(code)) redirect("/connect?error=code");
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
