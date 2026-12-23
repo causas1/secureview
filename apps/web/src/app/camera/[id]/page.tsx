@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createPairingSession, reviewPairingRequest } from "../actions";
 import CameraPreview from "./preview";
+import SessionPeer from "@/components/SessionPeer";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ session?: string; code?: string; error?: string; reviewed?: string }> };
 
@@ -16,9 +17,14 @@ export default async function CameraPage({ params, searchParams }: Props) {
   if (!camera) notFound();
 
   let requests: { id: string; requester_id: string; created_at: string; status: string }[] = [];
-  if (query.session) {
-    const { data } = await supabase.from("pairing_requests").select("id,requester_id,created_at,status").eq("session_id", query.session).eq("status", "pending").order("created_at", { ascending: true });
-    requests = data ?? [];
+  let approvedViewer: string | null = null;
+  if (query.session && /^[0-9a-f-]{36}$/i.test(query.session)) {
+    const [{ data: pending }, { data: participants }] = await Promise.all([
+      supabase.from("pairing_requests").select("id,requester_id,created_at,status").eq("session_id", query.session).eq("status", "pending").order("created_at", { ascending: true }),
+      supabase.from("session_participants").select("user_id").eq("session_id", query.session).eq("role", "viewer").is("revoked_at", null).limit(1),
+    ]);
+    requests = pending ?? [];
+    approvedViewer = participants?.[0]?.user_id ?? null;
   }
 
   return <main className="dashboard-shell">
@@ -26,7 +32,7 @@ export default async function CameraPage({ params, searchParams }: Props) {
     <section className="dash-welcome"><div><div className="eyebrow">DISPOSITIVO TRANSMISSOR</div><h1>{camera.name}</h1><p className="muted">Gerencie a câmera e aprove cada aparelho que solicitar acesso.</p></div><span className="status-pill"><i/> Controle do proprietário</span></section>
     {query.error && <div className="notice error">Não foi possível concluir esta etapa. Confira a sessão e tente novamente.</div>}
     {query.reviewed && <div className="notice success">Solicitação analisada.</div>}
-    <CameraPreview />
+    {!approvedViewer && <CameraPreview />}
     <section className="dash-panel">
       <div className="eyebrow">PAREAMENTO TEMPORÁRIO</div><h2>Gerar código de acesso</h2>
       <p className="muted">O código vale por cinco minutos e só pode ser usado uma vez. O visualizador ainda precisará da sua aprovação neste aparelho.</p>
@@ -37,6 +43,7 @@ export default async function CameraPage({ params, searchParams }: Props) {
       <div className="section-heading"><div><h2>Pedidos de acesso</h2><p className="muted">Atualize a página para verificar novas solicitações.</p></div><span className="offline-pill">{requests.length} pendente(s)</span></div>
       {!requests.length ? <p className="muted">Nenhuma solicitação pendente no momento.</p> : requests.map((request) => <div className="device-row" key={request.id}><div className="device-info"><strong>Outro aparelho solicitou acesso</strong><small>{new Date(request.created_at).toLocaleString("pt-BR")}</small></div><div style={{ display: "flex", gap: 8 }}><form action={reviewPairingRequest}><input type="hidden" name="request_id" value={request.id}/><input type="hidden" name="camera_id" value={camera.id}/><input type="hidden" name="decision" value="approve"/><button className="primary-button">Aprovar</button></form><form action={reviewPairingRequest}><input type="hidden" name="request_id" value={request.id}/><input type="hidden" name="camera_id" value={camera.id}/><input type="hidden" name="decision" value="reject"/><button className="secondary-button">Recusar</button></form></div></div>)}
     </section>}
-    <p className="dash-footer">A prévia local não é uma transmissão remota. A conexão WebRTC será habilitada em uma etapa posterior.</p>
+    {query.session && approvedViewer ? <SessionPeer sessionId={query.session} peerId={approvedViewer} userId={user.id} role="camera"/> : null}
+    <p className="dash-footer">A transmissão só começa após aprovação explícita do visualizador e autorização da câmera no navegador.</p>
   </main>;
 }
