@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/client";
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
+type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
+type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info" };
 
 const ANIMAL_LABELS = new Set(["bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe"]);
 
@@ -25,6 +27,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const detectionCancelled = useRef(false);
   const previousPersonCount = useRef(0);
   const alertTimer = useRef<number | null>(null);
+  const reconnectTimer = useRef<number | null>(null);
+  const reconnectAttempts = useRef(0);
+  const telemetryTimer = useRef<number | null>(null);
+  const [cameraInfo, setCameraInfo] = useState<CameraTelemetry | null>(null);
+  const [alertHistory, setAlertHistory] = useState<AlertEntry[]>([]);
+  const [reconnecting, setReconnecting] = useState(false);
   const [status, setStatus] = useState("Aguardando início");
   const [busy, setBusy] = useState(false);
   const [localAspect, setLocalAspect] = useState<number | null>(null);
@@ -35,6 +43,23 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const [animalDetected, setAnimalDetected] = useState(false);
   const [personAlert, setPersonAlert] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
+
+  const addAlert = useCallback((title: string, detail: string, level: AlertEntry["level"] = "info") => {
+    const entry: AlertEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), title, detail, level };
+    setAlertHistory((current) => [entry, ...current].slice(0, 30));
+  }, []);
+
+  useEffect(() => {
+    if (role !== "viewer") return;
+    try {
+      const raw = window.localStorage.getItem("secureview-alert-history-v1");
+      if (raw) { const parsed = JSON.parse(raw) as AlertEntry[]; if (Array.isArray(parsed)) setAlertHistory(parsed.slice(0, 30)); }
+    } catch { /* Storage unavailable. */ }
+  }, [role]);
+  useEffect(() => {
+    if (role !== "viewer") return;
+    try { window.localStorage.setItem("secureview-alert-history-v1", JSON.stringify(alertHistory)); } catch { /* Optional persistence. */ }
+  }, [alertHistory, role]);
 
   const playWarningBeep = useCallback(() => {
     try {
@@ -69,13 +94,14 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     setPersonCount(count);
     setAnimalDetected(hasAnimal);
     if (count > 0 && previousPersonCount.current === 0) {
+      addAlert("Pessoa detectada", `${count} pessoa(s) identificada(s) pelo detector local.`, "warning");
       setPersonAlert(true);
       playWarningBeep();
       if (alertTimer.current) window.clearTimeout(alertTimer.current);
       alertTimer.current = window.setTimeout(() => setPersonAlert(false), 2000);
     }
     previousPersonCount.current = count;
-  }, [playWarningBeep]);
+  }, [addAlert, playWarningBeep]);
 
   const send = useCallback(async (type: Signal["message_type"], payload: Record<string, unknown> = {}) => {
     const { error } = await supabase.rpc("send_signaling_message", {
@@ -101,6 +127,22 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     };
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
+      setStatus(s === "connected" ? "Conectado" : s === "failed" ? "Conexão falhou — tentando recuperar" : s === "disconnected" ? "Conexão interrompida" : s === "connecting" ? "Reconectando…" : s);
+      if (s === "connected") {
+        reconnectAttempts.current = 0;
+        setReconnecting(false);
+        addAlert("Conexão restabelecida", "O vídeo voltou a ficar ativo.", "info");
+      } else if ((s === "disconnected" || s === "failed") && role === "camera" && reconnectTimer.current === null) {
+        addAlert("Conexão instável", "Tentando restabelecer a transmissão.", "warning");
+        setReconnecting(true);
+        reconnectTimer.current = window.setTimeout(async () => {
+          reconnectTimer.current = null;
+          if (pcRef.current !== pc || pc.connectionState === "closed") return;
+          if (reconnectAttempts.current >= 5) { setReconnecting(false); setStatus("Reconexão esgotada — verifique a rede"); return; }
+          reconnectAttempts.current += 1;
+          try { pc.restartIce(); await negotiate(pc); } catch { setStatus("Tentando recuperar a conexão…"); }
+        }, (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
+      }
       setStatus(s === "connected" ? "Conectado" : s === "failed" ? "Conexão falhou — esta rede pode exigir TURN" : s === "disconnected" ? "Conexão interrompida" : s === "connecting" ? "Conectando…" : s);
     };
     pc.ondatachannel = (event) => {
@@ -109,6 +151,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         try {
           const data = JSON.parse(String(messageEvent.data)) as DetectionMessage;
           if (data.type === "detection") receiveDetection(data);
+          if (data.type === "telemetry") setCameraInfo(data as CameraTelemetry);
         } catch { /* Ignore malformed data-channel messages. */ }
       };
     };
@@ -127,7 +170,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     };
     pcRef.current = pc;
     return pc;
-  }, [receiveDetection, send]);
+  }, [addAlert, negotiate, receiveDetection, role, send]);
 
   const applyIce = useCallback(async (pc: RTCPeerConnection) => {
     if (!pc.remoteDescription) return;
@@ -224,6 +267,18 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           }
         }
         void startPersonAnimalDetection(stream);
+        const sendTelemetry = async () => {
+          let battery: number | null = null;
+          let charging: boolean | null = null;
+          const batteryApi = navigator as Navigator & { getBattery?: () => Promise<{ level: number; charging: boolean }> };
+          try { if (batteryApi.getBattery) { const info = await batteryApi.getBattery(); battery = Math.round(info.level * 100); charging = info.charging; } } catch { /* Battery API optional. */ }
+          const connection = (navigator as Navigator & { connection?: { effectiveType?: string; type?: string } }).connection;
+          const payload: CameraTelemetry = { type: "telemetry", battery, charging, online: navigator.onLine, network: connection?.effectiveType || connection?.type || "não informado" };
+          if (dataChannel.current?.readyState === "open") dataChannel.current.send(JSON.stringify(payload));
+        };
+        void sendTelemetry();
+        if (telemetryTimer.current) window.clearInterval(telemetryTimer.current);
+        telemetryTimer.current = window.setInterval(() => void sendTelemetry(), 15000);
         await negotiate(pc);
         setStatus("Transmissão de vídeo e áudio iniciada");
       } else {
@@ -380,6 +435,13 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     setMetrics({ fps: 0, bitrate: 0, resolution: "—" });
     queuedIce.current = [];
     seen.current.clear();
+    if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
+    reconnectTimer.current = null;
+    if (telemetryTimer.current) window.clearInterval(telemetryTimer.current);
+    telemetryTimer.current = null;
+    reconnectAttempts.current = 0;
+    setReconnecting(false);
+    setCameraInfo(null);
     setStatus("Sessão encerrada");
   };
 
@@ -389,6 +451,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     pcRef.current?.close();
     if (audioContext.current) void audioContext.current.close();
     if (alertTimer.current) window.clearTimeout(alertTimer.current);
+    if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
+    if (telemetryTimer.current) window.clearInterval(telemetryTimer.current);
   }, []);
 
   const aspect = role === "camera" ? localAspect : remoteAspect;
@@ -413,6 +477,15 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       </div>
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
       {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
+      {role === "viewer" && <section className="sv-control-center" aria-label="Central de alertas e estado da câmera">
+        <div className="sv-control-head"><div><strong>Central de alertas</strong><small>Até 30 eventos salvos neste navegador</small></div><button type="button" className="sv-clear-alerts" onClick={() => setAlertHistory([])}>Limpar histórico</button></div>
+        <div className="sv-device-indicators">
+          <div><span>BATERIA DA CÂMERA</span><strong>{cameraInfo?.battery == null ? "Não disponível" : `${cameraInfo.battery}%`}</strong><small>{cameraInfo?.charging == null ? "Estado desconhecido" : cameraInfo.charging ? "Carregando" : "Não está carregando"}</small></div>
+          <div><span>REDE DA CÂMERA</span><strong>{cameraInfo?.online ? "Online" : cameraInfo ? "Offline" : "Aguardando"}</strong><small>{cameraInfo?.network || "Tipo de rede não informado"}</small></div>
+          <div><span>CONEXÃO</span><strong>{reconnecting ? "Reconectando" : status}</strong><small>{reconnecting ? "Tentativas automáticas" : "Estado do WebRTC"}</small></div>
+        </div>
+        <div className="sv-alert-list">{alertHistory.length ? alertHistory.map((entry) => <article key={entry.id} className={`sv-alert-entry ${entry.level}`}><span className="sv-alert-time">{new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span><div><strong>{entry.title}</strong><small>{entry.detail}</small></div></article>) : <p className="sv-alert-empty">Nenhum alerta registrado.</p>}</div>
+      </section>}
       <div className="session-metrics">
         <div><span>RESOLUÇÃO</span><strong>{metrics.resolution}</strong></div>
         <div><span>FPS</span><strong>{metrics.fps || "—"}</strong></div>
