@@ -26,6 +26,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const lastStats = useRef<{ bytes: number; at: number } | null>(null);
   const detectionCancelled = useRef(false);
   const previousPersonCount = useRef(0);
+  const previousAnimalDetected = useRef(false);
   const alertTimer = useRef<number | null>(null);
   const reconnectTimer = useRef<number | null>(null);
   const reconnectAttempts = useRef(0);
@@ -93,6 +94,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     const hasAnimal = Array.isArray(message.animals) && message.animals.length > 0;
     setPersonCount(count);
     setAnimalDetected(hasAnimal);
+    if (hasAnimal && !previousAnimalDetected.current) addAlert("Animal detectado", message.animals.join(", "), "info");
+    previousAnimalDetected.current = hasAnimal;
     if (count > 0 && previousPersonCount.current === 0) {
       addAlert("Pessoa detectada", `${count} pessoa(s) identificada(s) pelo detector local.`, "warning");
       setPersonAlert(true);
@@ -143,7 +146,6 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           try { pc.restartIce(); await negotiate(pc); } catch { setStatus("Tentando recuperar a conexão…"); }
         }, (s === "failed" ? 1000 : 3000) * Math.min(4, 2 ** reconnectAttempts.current));
       }
-      setStatus(s === "connected" ? "Conectado" : s === "failed" ? "Conexão falhou — esta rede pode exigir TURN" : s === "disconnected" ? "Conexão interrompida" : s === "connecting" ? "Conectando…" : s);
     };
     pc.ondatachannel = (event) => {
       dataChannel.current = event.channel;
