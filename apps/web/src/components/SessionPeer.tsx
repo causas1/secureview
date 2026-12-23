@@ -267,8 +267,16 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           if (raw.message_type === "hangup") {
             detectionCancelled.current = true;
             cameraStream.current?.getTracks().forEach((track) => track.stop());
+            cameraStream.current = null;
+            dataChannel.current?.close();
+            dataChannel.current = null;
             pc.close();
             pcRef.current = null;
+            if (localVideo.current) localVideo.current.srcObject = null;
+            setPersonCount(0);
+            setAnimalDetected(false);
+            setPersonAlert(false);
+            setAiStatus("IA aguardando");
             setStatus("O outro aparelho encerrou a sessão");
           } else if (raw.message_type === "offer") {
             if (pc.signalingState !== "stable") continue;
