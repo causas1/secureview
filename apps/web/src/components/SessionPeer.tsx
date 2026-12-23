@@ -6,7 +6,8 @@ import { createClient } from "@/lib/supabase/client";
 type Props = { sessionId: string; peerId: string; userId: string; role: "camera" | "viewer" };
 type Signal = { id: string; sender_id: string; message_type: "offer" | "answer" | "ice" | "hangup"; payload: Record<string, unknown> };
 type DetectionMessage = { type: "detection"; persons: number; animals: string[] };
-type PeerMessage = DetectionMessage | CameraTelemetry;
+type RemoteCommand = { type: "command"; action: "switch-camera" };
+type PeerMessage = DetectionMessage | CameraTelemetry | RemoteCommand;
 type CameraTelemetry = { type: "telemetry"; battery: number | null; charging: boolean | null; online: boolean; network: string };
 type AlertEntry = { id: string; at: number; title: string; detail: string; level: "warning" | "info" };
 
@@ -32,6 +33,8 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
   const reconnectTimer = useRef<number | null>(null);
   const reconnectAttempts = useRef(0);
   const telemetryTimer = useRef<number | null>(null);
+  const cameraFacing = useRef<"environment" | "user">("environment");
+  const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [cameraInfo, setCameraInfo] = useState<CameraTelemetry | null>(null);
   const [alertHistory, setAlertHistory] = useState<AlertEntry[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
@@ -160,8 +163,25 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       event.channel.onmessage = (messageEvent) => {
         try {
           const data = JSON.parse(String(messageEvent.data)) as PeerMessage;
-          if (data.type === "detection") receiveDetection(data);
+          if (data.type === "detection" && alertsEnabled) receiveDetection(data);
           if (data.type === "telemetry") setCameraInfo(data as CameraTelemetry);
+          if (data.type === "command" && data.action === "switch-camera" && role === "camera") {
+            void (async () => {
+              const nextFacing = cameraFacing.current === "environment" ? "user" : "environment";
+              const replacement = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+              const nextTrack = replacement.getVideoTracks()[0];
+              const sender = cameraSender.current;
+              if (!nextTrack || !sender) { replacement.getTracks().forEach((track) => track.stop()); return; }
+              nextTrack.contentHint = "motion";
+              await sender.replaceTrack(nextTrack);
+              const current = cameraStream.current;
+              current?.getVideoTracks().forEach((track) => { current.removeTrack(track); track.stop(); });
+              current?.addTrack(nextTrack);
+              if (localVideo.current && current) localVideo.current.srcObject = current;
+              cameraFacing.current = nextFacing;
+              setStatus(nextFacing === "environment" ? "Câmera traseira ativa" : "Câmera frontal ativa");
+            })().catch(() => setStatus("Não foi possível alternar a câmera"));
+          }
         } catch { /* Ignore malformed data-channel messages. */ }
       };
     };
@@ -180,7 +200,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     };
     pcRef.current = pc;
     return pc;
-  }, [addAlert, negotiate, receiveDetection, role, send]);
+  }, [addAlert, alertsEnabled, negotiate, receiveDetection, role, send]);
 
   const applyIce = useCallback(async (pc: RTCPeerConnection) => {
     if (!pc.remoteDescription) return;
@@ -217,12 +237,12 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         if (detectionCancelled.current || cameraStream.current !== stream) return;
         const video = localVideo.current;
         if (video && video.readyState >= 2 && video.videoWidth && video.videoHeight && context) {
-          const width = 256;
+          const width = 192;
           const height = Math.max(180, Math.round(width * video.videoHeight / video.videoWidth));
           canvas.width = width;
           canvas.height = height;
           context.drawImage(video, 0, 0, width, height);
-          const predictions = await model.detect(canvas, 10, 0.45);
+          const predictions = await model.detect(canvas, 8, 0.5);
           const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
           const animals = [...new Set(predictions
             .filter((item) => ANIMAL_LABELS.has(item.class) && item.score >= 0.58)
@@ -234,7 +254,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
           }
         }
         if (!detectionCancelled.current && cameraStream.current === stream) {
-          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), 450);
+          window.setTimeout(() => void detectFrame().catch(() => setAiStatus("Falha na análise; vídeo continua ativo")), document.hidden ? 1800 : 900);
         }
       };
       void detectFrame();
@@ -255,7 +275,7 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: {
-            facingMode: { ideal: "environment" },
+            facingMode: { ideal: cameraFacing.current },
             width: { ideal: 1280, max: 1920 },
             height: { ideal: 720, max: 1080 },
             frameRate: { ideal: 30, max: 30 },
@@ -420,6 +440,28 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
     if (video?.videoWidth && video.videoHeight) setRemoteAspect(video.videoWidth / video.videoHeight);
   };
 
+  const sendViewerCommand = (action: RemoteCommand["action"]) => {
+    const channel = dataChannel.current;
+    if (role !== "viewer" || channel?.readyState !== "open") { addAlert("Comando não enviado", "O canal de controle ainda não está conectado.", "warning"); return; }
+    channel.send(JSON.stringify({ type: "command", action } satisfies RemoteCommand));
+    addAlert("Comando enviado", action === "switch-camera" ? "Solicitação para alternar a câmera enviada." : "Comando enviado ao aparelho da câmera.", "info");
+  };
+
+  const captureSnapshot = () => {
+    const video = remoteVideo.current;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) { addAlert("Captura indisponível", "A transmissão ainda não possui um quadro válido.", "warning"); return; }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(video, 0, 0);
+    const link = document.createElement("a");
+    link.download = `secureview-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`;
+    link.href = canvas.toDataURL("image/jpeg", 0.88);
+    link.click();
+    addAlert("Imagem capturada", "Captura manual salva no dispositivo visualizador.", "info");
+  };
+
   const stop = async () => {
     try { await send("hangup", {}); } catch { /* expired session */ }
     detectionCancelled.current = true;
@@ -487,8 +529,15 @@ export default function SessionPeer({ sessionId, peerId, userId, role }: Props) 
       </div>
       {role === "camera" && <p className="sv-ai-status">{aiStatus} · análise no aparelho, sem enviar imagens para um serviço de IA.</p>}
       {role === "viewer" && <div className="sv-alert-summary"><span>{personCount ? `Pessoas detectadas: ${personCount}` : "Nenhuma pessoa detectada"}</span><span>{animalDetected ? "Animal detectado" : "Nenhum animal detectado"}</span></div>}
+      {role === "viewer" && <div className="sv-live-toolbar" aria-label="Ferramentas do visualizador">
+        <button type="button" className="secondary-button" onClick={captureSnapshot}>Capturar imagem</button>
+        <button type="button" className="secondary-button" onClick={() => sendViewerCommand("switch-camera")}>Alternar câmera</button>
+        <button type="button" className="secondary-button" onClick={() => { if (remoteVideo.current) remoteVideo.current.muted = !remoteVideo.current.muted; setAudioEnabled(!!remoteVideo.current && !remoteVideo.current.muted); }}>Ativar / silenciar áudio</button>
+        <button type="button" className="secondary-button" onClick={() => { setAlertsEnabled((value) => !value); addAlert("Alertas atualizados", alertsEnabled ? "Alertas visuais e sonoros pausados neste visualizador." : "Alertas reativados neste visualizador.", "info"); }}>{alertsEnabled ? "Pausar alertas" : "Ativar alertas"}</button>
+      </div>}
       {role === "viewer" && <section className="sv-control-center" aria-label="Central de alertas e estado da câmera">
         <div className="sv-control-head"><div><strong>Central de alertas</strong><small>Até 30 eventos salvos neste navegador</small></div><button type="button" className="sv-clear-alerts" onClick={() => setAlertHistory([])}>Limpar histórico</button></div>
+        <div className="sv-diagnostic-strip"><strong>Diagnóstico</strong><span>{status.includes("falh") || status.includes("interromp") ? "Verifique a rede e mantenha a câmera aberta" : status === "Conectado" ? "Vídeo conectado · monitorando estabilidade" : "Aguardando conexão WebRTC"}</span><span>{cameraInfo ? (cameraInfo.online ? "Internet disponível na câmera" : "Câmera sem internet") : "Aguardando diagnóstico da câmera"}</span></div>
         <div className="sv-device-indicators">
           <div><span>BATERIA DA CÂMERA</span><strong>{cameraInfo?.battery == null ? "Não disponível" : `${cameraInfo.battery}%`}</strong><small>{cameraInfo?.charging == null ? "Estado desconhecido" : cameraInfo.charging ? "Carregando" : "Não está carregando"}</small></div>
           <div><span>REDE DA CÂMERA</span><strong>{cameraInfo?.online ? "Online" : cameraInfo ? "Offline" : "Aguardando"}</strong><small>{cameraInfo?.network || "Tipo de rede não informado"}</small></div>
