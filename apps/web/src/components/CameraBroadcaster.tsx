@@ -190,7 +190,15 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
               else peer.queuedIce.push(candidate);
             }
           } else if (message.message_type === "hangup") {
-            peer.pc.close(); peers.current.delete(message.sender_id);
+            peer.channel.close();
+            peer.pc.close();
+            peers.current.delete(message.sender_id);
+            if (message.payload.reason === "viewer-reconnect" && streamRef.current) {
+              const activeStream = streamRef.current;
+              window.setTimeout(() => {
+                if (streamRef.current === activeStream) void addViewer(message.sender_id, activeStream).catch(() => setStatus("Não foi possível reabrir a conexão; tente novamente."));
+              }, 250);
+            }
           }
         }
       } catch { if (alive) setStatus("Sinalização instável; verificando novamente"); }
@@ -199,7 +207,7 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     const timer = window.setInterval(() => void poll(), 700);
     void poll();
     return () => { alive = false; window.clearInterval(timer); };
-  }, [active, sessionId, supabase, userId]);
+  }, [active, addViewer, sessionId, supabase, userId]);
 
   useEffect(() => {
     if (!active) return;
