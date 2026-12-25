@@ -38,7 +38,7 @@ export default async function DashboardPage({ searchParams }: Props) {
         </nav>
         <div className={styles.sidebarBottom}>
           <div className={styles.privacyCard}><ShieldCheck size={18} /><div><strong>Privacidade ativa</strong><small>Conexões autorizadas por você.</small></div></div>
-          <a className={styles.helpLink} href="mailto:suporte@secureview.app"><CircleHelp size={16} /> Ajuda e suporte</a>
+          <Link className={styles.helpLink} href="/connect"><CircleHelp size={16} /> Como conectar</Link>
           <div className={styles.sidebarCredit}>SECUREVIEW <span>BY DAVI</span></div>
         </div>
       </aside>
