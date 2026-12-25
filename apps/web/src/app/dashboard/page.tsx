@@ -6,7 +6,7 @@ import { signOut } from "../login/actions";
 import BrandMark from "@/components/BrandMark";
 import {
   ArrowUpRight, Camera, CircleHelp, LayoutDashboard, MonitorSmartphone,
-  Plus, Search, ShieldCheck, Smartphone, Wifi,
+  Plus, ShieldCheck, Smartphone, Wifi,
 } from "lucide-react";
 import styles from "./dashboard.module.css";
 
@@ -67,7 +67,7 @@ export default async function DashboardPage({ searchParams }: Props) {
             <article className={styles.statCard}><div className={styles.statIcon}><Wifi size={18} /></div><div><small>TRANSMISSÃO</small><strong className={styles.statusText}>Sob demanda</strong><span>Inicie pela página da câmera</span></div><div className={styles.statAccent} /></article>
           </section>
 
-          <section className={styles.section} id="cameras">
+          <section className={`${styles.section} ${styles.cameraSection}`} id="cameras">
             <div className={styles.sectionHeader}><div><div className={styles.sectionEyebrow}>MONITORAMENTO</div><h2>Suas câmeras</h2><p>Acesse uma câmera para visualizar a transmissão e os controles.</p></div><span className={styles.counter}>{cameraCount} {cameraCount === 1 ? "câmera" : "câmeras"}</span></div>
             {!cameras?.length ? (
               <div className={styles.emptyCameras}><div className={styles.emptyIcon}><Camera size={23} /></div><div><strong>Nenhuma câmera cadastrada</strong><p>Cadastre um dispositivo como câmera para começar a montar seu ambiente.</p></div><Link href="#add-device">Adicionar câmera <ArrowUpRight size={14} /></Link></div>
