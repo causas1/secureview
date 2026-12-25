@@ -80,8 +80,12 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
     setAiStatus("Carregando sensor de pessoas…");
     try {
       const tf = await import("@tensorflow/tfjs");
-      try { await tf.setBackend("webgl"); } catch { /* Use available backend. */ }
+      let backendReady = false;
+      for (const backend of ["webgl", "cpu"] as const) {
+        try { if (await tf.setBackend(backend)) { backendReady = true; break; } } catch { /* Try the next supported backend. */ }
+      }
       await tf.ready();
+      if (!backendReady) throw new Error("Nenhum mecanismo de IA compatível está disponível.");
       const cocoSsd = await import("@tensorflow-models/coco-ssd");
       const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
       if (detectionCancelled.current || streamRef.current !== stream) return;
@@ -96,13 +100,13 @@ export default function CameraBroadcaster({ sessionId, peerIds, userId }: { sess
         }
         const source = video.current;
         if (source && source.readyState >= 2 && source.videoWidth && source.videoHeight && context) {
-          const width = 192;
+          const width = 320;
           const height = Math.max(144, Math.round(width * source.videoHeight / source.videoWidth));
           canvas.width = width;
           canvas.height = height;
           context.drawImage(source, 0, 0, width, height);
-          const predictions = await model.detect(canvas, 5, 0.5);
-          const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.55).length;
+          const predictions = await model.detect(canvas, 10, 0.35);
+          const persons = predictions.filter((item) => item.class === "person" && item.score >= 0.35).length;
           setPersonCount(persons);
           const payload: DetectionMessage = { type: "detection", persons };
           const encoded = JSON.stringify(payload);
