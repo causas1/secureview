@@ -101,7 +101,7 @@ export default async function DashboardPage({ searchParams }: Props) {
             </aside>
           </section>
 
-          <footer className={styles.footer}><span>SecureView <b>by: davi</b></span><span>Monitoramento privado. Você no controle.</span></footer>
+          
         </div>
       </section>
     </main>
